@@ -1,0 +1,222 @@
+# Inline Review
+
+**Status**: ready
+
+> Before building: check that the status is "ready" and that the plan still matches the code. If something differs, tell the user before you start.
+> Once it is built, move this file to the `done/` folder next to it.
+
+## What we are building
+
+A local Cursor extension (Windows, id `local.inline-review`) for one user. It shows the edits Claude Code made directly inside the normal, editable project file: added lines green, removed lines red, with Accept/Reject, the way Cursor shows edits from its own agent. Nothing is built yet. Terms are defined in `GLOSSARY.md`; reasons for the two main decisions are in `docs/adr/`.
+
+Features:
+
+- Claude writes to disk without waiting; the user reviews afterwards.
+- Accept/Reject on each Pending Hunk and on each Pending File.
+- Keep All runs at once. Undo All asks for confirmation. Both can be reverted with a separate command.
+- After Accept, the next Claude edit shows only what is new. Undecided hunks stay until decided, also after a Cursor restart and a git commit.
+- Side list of Pending Files with a counter. Files are never opened automatically.
+- Keyboard shortcuts for moving between hunks.
+- A new file is shown fully green; Reject deletes it after confirmation.
+- Button labels are in English.
+
+Not in the first version: publishing, telling Claude about a Reject, restoring deleted files, highlighting changes made by shell commands, Codex support.
+
+## Level 1: Foundation
+
+### 1.1 Overall shape
+
+- **Decision**: One extension written from scratch, plus a small hook script that Claude Code runs.
+- **Why**: The review rules are the hard part and no existing extension has them.
+- **Rejected**: Forking Hunkly (MIT, git-based, much to remove); a background service plus thin extension (two programs, not needed). Hunkly may be read as an example of `editorInsets`.
+
+### 1.2 Language and build
+
+- **Decision**: TypeScript, bundled with `esbuild`. Line comparison uses the `diff` npm package.
+- **Why**: The extension rewrites user files, so early type checks matter.
+- **Rejected**: Plain JavaScript, which has no type checks.
+
+### 1.3 Source of the Baseline
+
+- **Decision**: A Claude Code hook copies a file just before Claude edits it, unless a copy already exists. The extension compares the current file with that copy. The copy is deleted once every hunk in the file is decided.
+- **Why**: Copies exist only for files awaiting a decision.
+- **Rejected**: Git HEAD (accepted changes would stay highlighted until a commit); copying and watching the whole project (too complex); sending Claude's edits to a copy (Claude would read and test old code).
+- **Details**: Copies are plain files outside the project folder. Changes and deletions made by shell commands are not seen. Own Edits in a Pending File are highlighted too; in other files they are not. Switching branches while a file is pending may add extra hunks. The script runs on Node.js, already installed. If it fails, Claude's edit must still go through, even if that edit is then not highlighted.
+
+### 1.4 Connecting to Claude Code
+
+- **Decision**: Commands `Inline Review: Enable` and `Inline Review: Disable` add or remove the hook in the project's own `.claude/settings.local.json`.
+- **Why**: Claude must not be affected in projects where review is not enabled.
+- **Rejected**: A global hook in `~/.claude/settings.json`, which would run in every project.
+- **Details**: The extension keeps `settings.local.json` out of git. If the extension is not running for the project, the script exits at once and saves nothing (startup measured at about 40 ms). Edits by Claude in a terminal in the same project are shown too.
+
+### 1.5 Showing removed lines
+
+- **Decision**: Use the proposed API `editorInsets`. A prototype of this is the first build step.
+- **Why**: No public API was found that draws lines which are not in the file.
+- **Rejected**: Temporarily inserting removed lines into the file (autosave could write them to disk); a separate diff tab as the main view.
+- **Details**: The API is present in Cursor 3.36.17, but drawing is not yet proven. The user has already added `"enable-proposed-api": ["local.inline-review"]` to `~/.cursor/argv.json`; a full Cursor restart is needed. Fallback: removed code on hover and in a separate diff.
+
+### 1.6 Tests
+
+- **Decision**: Automated tests for the rules (compare, Accept, Reject, storage). Appearance is checked by hand in Cursor with sample files and a checklist.
+- **Rejected**: Automated tests inside the editor: slower, and the standard tool targets VS Code, not Cursor.
+
+### 1.7 Installation
+
+- **Decision**: Package as `.vsix` and install into Cursor by command. Use development mode only while building.
+
+### 1.8 Codex
+
+- **Decision**: Second step, after Claude Code works.
+- **Details**: Codex documents hooks for file edits, but whether its editor extension runs them is not confirmed and must be tested.
+
+### 1.9 Source control
+
+- **Decision**: Local git repository, no remote. Commit only when the user asks.
+
+## Level 2: Parts and connections
+
+### 2.1 Parts
+
+- **Decision**:
+
+| Part | Responsibility | Uses the editor API |
+|---|---|---|
+| Hook script | Copies a file before Claude edits it, confirms the edit afterwards | no |
+| Store | Knows Pending Files, reads and writes their Baselines | no |
+| Diff | Turns Baseline + current text into Pending Hunks | no |
+| Decisions | Accept, Reject, Keep All, Undo All, revert last decision | no (file access is passed in) |
+| Editor view | Green lines, red lines, hunk buttons | yes |
+| Pending list | Side list, badge, status bar counter | yes |
+| Project setup | Enable, Disable, liveness file | yes |
+
+- **Why**: Rules can be tested without an editor, and only Editor view changes if `editorInsets` fails.
+
+### 2.2 How the hook script and the extension communicate
+
+- **Decision**: Through files in the extension's storage folder. The extension watches that folder.
+- **Why**: The copies are files anyway and survive restarts.
+- **Rejected**: A local server: needs a port and protection, and messages are lost after a crash.
+
+### 2.3 Two hook calls per edit
+
+- **Decision**: `PreToolUse` saves a candidate copy. `PostToolUse`, which runs only after success, turns it into a Pending File.
+- **Why**: If the user denies the permission request, no edit happened, and the user's later Own Edits must not appear as pending.
+- **Details**: Costs about 40 ms more per edit.
+
+### 2.4 Data
+
+- **Decision**: One storage folder per Enabled Project, under the extension's `globalStorageUri`:
+
+```
+hook/hook.js                        script copied here on activation, so its path survives updates
+projects/<projectKey>/
+  project.json                      project path
+  alive.json                        process id of the running extension host
+  candidates/<toolUseId>.json|.base copy made before an edit that is not confirmed yet
+  pending/<fileKey>.json|.base      Pending File and its Baseline
+```
+
+- **Details**: `projectKey` and `fileKey` are the first 16 hex characters of SHA-256 of the normalized absolute path (lower case on Windows). `.json` holds `path`, `existed` (false for a new file), `capturedAt`, `revision`. `.base` holds the raw Baseline bytes and is absent when `existed` is false. A record is written to a temporary name and renamed; `.base` goes first, so a visible `.json` is always complete.
+
+### 2.5 Projects and windows
+
+- **Decision**: A project is one workspace folder. In a multi-folder workspace each folder is enabled separately. Files outside the project folder are ignored.
+
+### 2.6 Reverting decisions
+
+- **Decision**: Keep the last 20 decisions in memory until the window closes. Keep All and Undo All count as one decision each.
+- **Rejected**: Keeping them on disk, which needs cleanup again.
+
+## Level 3: Inside the parts
+
+### 3.1 Hook script
+
+- **Decision**: One dependency-free Node.js file. Arguments: `pre` or `post`, the project storage folder, the project path. Event data comes as JSON on stdin.
+- **Details**:
+  - Both modes exit at once if `alive.json` is missing or its process is not running.
+  - `pre`: skip paths outside the project, files over 1 MB, files containing NUL bytes or invalid UTF-8, and `.ipynb`. Otherwise always save a candidate, even if the file is already pending, because the user may resolve it before the edit lands.
+  - `post`: if the file is not pending, promote the candidate; if it is, drop the candidate. With parallel edits of one file, an earlier `capturedAt` replaces the Baseline while `revision` is 0.
+  - Always exit 0 and print nothing, so Claude is neither blocked nor given extra text. Errors go to `hook.log` in the project storage folder, capped at 100 KB.
+
+### 3.2 Project setup
+
+- **Decision**: Enable adds one group to `hooks.PreToolUse` and one to `hooks.PostToolUse` in `.claude/settings.local.json`, matcher `Edit|Write`, type `command`, `command: "node"`, script path and arguments in `args` (no shell), `timeout: 5` seconds.
+- **Details**:
+  - Keep all other settings. If the JSON is invalid, change nothing and show an error. Save a backup in the extension storage first. Enabling twice adds nothing.
+  - Check that `node` can be started; otherwise stop with a message.
+  - In a git repository, add `.claude/settings.local.json` to `.git/info/exclude` if it is not ignored. If git already tracks it, warn before changing it.
+  - Requires a trusted workspace. After Enable, tell the user to start a new Claude session if edits do not appear: running sessions normally pick up hook changes, but this is not guaranteed.
+  - Disable removes only our groups. If files are pending, offer "Keep All and disable" or cancel.
+  - On activation in an Enabled Project: refresh `hook.js`, write `alive.json`, delete candidates older than 24 hours. On deactivation: delete `alive.json`.
+  - Run Disable in each project before uninstalling. A leftover entry is harmless, because the script finds no live extension.
+
+### 3.3 Diff
+
+- **Decision**: Compare by line with `diffArrays`. Each run of adjacent removed and added lines is one Pending Hunk: `baseStart`, `baseLines`, `currentStart`, `currentLines`.
+- **Details**: Line endings and a UTF-8 BOM are ignored when comparing and preserved when writing. A trailing newline counts as a last empty line. Time limit 1 second; beyond it, the whole file is one hunk.
+
+### 3.4 Pending File life cycle
+
+- **Details**:
+  - Compare the open document if there is one, otherwise the file on disk. Recompute 150 ms after a change.
+  - Remove an entry automatically only when the file on disk equals the Baseline and the editor has no unsaved changes.
+  - Watch only Pending Files and the storage folder. Refresh when the window gains focus, in case an event was missed.
+  - If a Pending File disappears from disk, show it as missing: Accept drops the entry, Reject writes the Baseline back. A missing new file is simply dropped. A renamed file is treated as missing.
+
+### 3.5 Decisions
+
+- **Decision**: Accept changes only the Baseline. Reject changes only the project file.
+- **Details**:
+  - Before acting, re-read the file and check that the hunk still matches what is shown. If not, refresh and ask the user to try again. Decisions on one file run one at a time.
+  - Reject when the document has no unsaved changes: write to disk directly, so format on save does not run. With unsaved changes: edit the document and leave it unsaved.
+  - Rejecting a new file asks for confirmation and moves it to the Recycle Bin.
+  - Undo All asks for confirmation with the number of files. If some files fail, finish the rest and list the failures.
+  - Reverting an Accept restores the previous Baseline. Reverting a Reject restores the file only if it has not changed since; otherwise refuse and explain.
+
+### 3.6 Editor view
+
+- **Decision**: Added lines get a green whole-line background. Above each hunk, one inset shows the removed lines in red and a small bar with `Accept` and `Reject`. A hunk without removed lines gets only the bar.
+- **Details**:
+  - `createWebviewTextEditorInset(editor, line, height)` places the inset after zero-based `line`; `-1` should place it above the first line. The prototype must confirm this.
+  - Removed text is escaped and shown in the editor's font, without syntax colours in the first version. Inset HTML uses a strict content policy with a nonce.
+  - Insets do not move with the text, so recreate those whose position or content changed and reuse the rest.
+  - Each inset is a separate web view, so create them only for hunks near the visible area. Show at most 30 removed lines, then scroll inside the inset.
+  - Fallback without `editorInsets`: buttons as CodeLens, removed text on hover, and an `Open Diff` command.
+
+### 3.7 Pending list and commands
+
+- **Details**:
+  - Own icon in the activity bar with a badge. Each row shows file name, folder and number of hunks; clicking opens the file at its first hunk. Row buttons: Accept File, Reject File. Title buttons: Keep All, Undo All, Revert Last Decision.
+  - Accept File and Reject File also appear in the editor title of a Pending File. The status bar shows the counter.
+  - Shortcuts, active only in a Pending File: `Alt+J` next hunk, `Alt+K` previous, `Alt+I` accept, `Alt+O` reject. After the last hunk, next goes to the next Pending File. `Ctrl+Alt` and `Alt+Shift` are avoided: they type characters or switch the layout on a Ukrainian keyboard setup.
+
+### 3.8 Build order
+
+1. Prototype: `editorInsets` in Cursor with a sample file. Check drawing, buttons, first line, scrolling and typing. If it fails, use the fallback in 3.6 and tell the user.
+2. Diff, Store and Decisions with automated tests.
+3. Hook script with tests that run it as a real process, including parallel edits, a denied edit and a dead extension.
+4. Project setup, then Editor view and Pending list.
+5. Package, install, and go through the manual checklist with a real Claude edit.
+6. Later: Codex.
+
+## Walkthrough
+
+**Normal.** The user asks Claude to change `app.js` in an Enabled Project open in Cursor. Claude Code runs the script (`pre`), which saves the old `app.js` as a candidate. Claude writes the file. The script (`post`) turns the candidate into a Pending File. The extension notices it, compares, raises the counter and, if `app.js` is open, draws the hunks. The user accepts one hunk: its new lines enter the Baseline and it disappears. The user rejects the other: the old lines are written back. The file now equals the Baseline, so the copy is deleted. Claude's next edit starts from a new copy and shows only new changes.
+
+**With failures.** The user denies the edit: `post` never runs, nothing is shown, and the candidate is deleted later. Claude changes the file again while the user clicks Reject: the check in 3.5 finds a mismatch, nothing is written, and the view refreshes. Cursor closes with hunks undecided: they are on disk and return on the next start. Claude edits a different file while Cursor is closed: that edit is not shown, as agreed in 1.4. The script crashes: Claude's edit goes through, the reason is in `hook.log`, and the edit is not highlighted.
+
+## Open questions
+
+- Does `editorInsets` draw correctly in Cursor? Answered by build step 1.
+
+## Decided by the agent
+
+The user delegated levels 2 and 3 in full.
+
+- 1.2 `esbuild` and `diff`
+- 1.3 Node.js for the script; a script failure does not block Claude
+- 1.5 Prototype first
+- All of level 2 (2.1-2.6)
+- All of level 3 (3.1-3.8)

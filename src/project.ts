@@ -1,0 +1,128 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { type PendingView, Reviewer } from './core/decisions';
+import { Store, pathKey } from './core/store';
+import { editorFiles } from './editorFiles';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const REFRESH_DELAY_MS = 150;
+
+/** One Enabled Project that is open in this window. */
+export class Project implements vscode.Disposable {
+  readonly reviewer: Reviewer;
+  /** Pending Files by path key. */
+  views = new Map<string, PendingView>();
+
+  private readonly store: Store;
+  private readonly changed = new vscode.EventEmitter<void>();
+  readonly onDidChange = this.changed.event;
+  private readonly storeWatcher: vscode.FileSystemWatcher;
+  private readonly folderWatchers = new Map<string, vscode.FileSystemWatcher>();
+  private timer: NodeJS.Timeout | undefined;
+  private refreshing: Promise<void> | undefined;
+  private again = false;
+  private disposed = false;
+
+  constructor(
+    readonly dir: string,
+    readonly storeDir: string,
+    private readonly log: vscode.LogOutputChannel,
+  ) {
+    this.store = new Store(storeDir);
+    this.store.dropOldCandidates(DAY_MS);
+    this.reviewer = new Reviewer(this.store, editorFiles);
+    fs.writeFileSync(path.join(storeDir, 'project.json'), JSON.stringify({ path: dir }));
+    fs.writeFileSync(this.alivePath, JSON.stringify({ pid: process.pid }));
+    this.storeWatcher = this.watch(this.store.pendingDir, () => this.scheduleRefresh());
+    this.scheduleRefresh();
+  }
+
+  get list(): PendingView[] {
+    return [...this.views.values()];
+  }
+
+  scheduleRefresh() {
+    if (this.disposed) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.refresh(), REFRESH_DELAY_MS);
+  }
+
+  /** Resolves once the views include everything that happened before the call. */
+  async refresh(): Promise<void> {
+    if (this.refreshing) {
+      this.again = true;
+      return this.refreshing;
+    }
+    this.refreshing = (async () => {
+      do {
+        this.again = false;
+        await this.reload();
+      } while (this.again);
+    })().finally(() => (this.refreshing = undefined));
+    return this.refreshing;
+  }
+
+  dispose() {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    this.storeWatcher.dispose();
+    for (const watcher of this.folderWatchers.values()) watcher.dispose();
+    this.changed.dispose();
+    try {
+      // After a window reload the new process may already have written its own id.
+      if (JSON.parse(fs.readFileSync(this.alivePath, 'utf8')).pid === process.pid) fs.rmSync(this.alivePath);
+    } catch {
+      // Already gone.
+    }
+  }
+
+  private get alivePath() {
+    return path.join(this.storeDir, 'alive.json');
+  }
+
+  private async reload() {
+    try {
+      const views = new Map<string, PendingView>();
+      for (const entry of this.store.list()) {
+        try {
+          const view = await this.reviewer.inspect(entry.path);
+          if (view) views.set(pathKey(view.path), view);
+        } catch (error) {
+          this.log.warn(`Cannot show ${entry.path}: ${error}`);
+        }
+      }
+      if (this.disposed) return;
+      this.views = views;
+      this.watchFolders();
+      this.changed.fire();
+    } catch (error) {
+      this.log.error(`Refresh failed: ${error}`);
+    }
+  }
+
+  private watchFolders() {
+    const needed = new Set(this.list.map((view) => path.dirname(view.path)));
+    for (const [folder, watcher] of this.folderWatchers) {
+      if (needed.has(folder)) continue;
+      watcher.dispose();
+      this.folderWatchers.delete(folder);
+    }
+    for (const folder of needed) {
+      if (this.folderWatchers.has(folder)) continue;
+      const onEvent = (uri: vscode.Uri) => {
+        if (this.views.has(pathKey(uri.fsPath))) this.scheduleRefresh();
+      };
+      this.folderWatchers.set(folder, this.watch(folder, onEvent));
+    }
+  }
+
+  private watch(folder: string, onEvent: (uri: vscode.Uri) => void) {
+    const pattern = new vscode.RelativePattern(vscode.Uri.file(folder), '*');
+    const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+    watcher.onDidCreate(onEvent);
+    watcher.onDidChange(onEvent);
+    watcher.onDidDelete(onEvent);
+    return watcher;
+  }
+}

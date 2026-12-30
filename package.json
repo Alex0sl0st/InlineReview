@@ -1,0 +1,243 @@
+{
+  "name": "inline-review",
+  "displayName": "Inline Review",
+  "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
+  "publisher": "local",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./dist/extension.js",
+  "enabledApiProposals": [
+    "editorInsets"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "inlineReview.enable",
+        "title": "Enable",
+        "category": "Inline Review"
+      },
+      {
+        "command": "inlineReview.disable",
+        "title": "Disable",
+        "category": "Inline Review"
+      },
+      {
+        "command": "inlineReview.keepAll",
+        "title": "Keep All",
+        "category": "Inline Review",
+        "icon": "$(check-all)",
+        "enablement": "inlineReview.hasPending"
+      },
+      {
+        "command": "inlineReview.undoAll",
+        "title": "Undo All",
+        "category": "Inline Review",
+        "icon": "$(discard)",
+        "enablement": "inlineReview.hasPending"
+      },
+      {
+        "command": "inlineReview.revertLast",
+        "title": "Revert Last Decision",
+        "category": "Inline Review",
+        "icon": "$(history)",
+        "enablement": "inlineReview.canRevert"
+      },
+      {
+        "command": "inlineReview.acceptFile",
+        "title": "Accept File",
+        "category": "Inline Review",
+        "icon": "$(check)"
+      },
+      {
+        "command": "inlineReview.rejectFile",
+        "title": "Reject File",
+        "category": "Inline Review",
+        "icon": "$(close)"
+      },
+      {
+        "command": "inlineReview.openDiff",
+        "title": "Open Diff",
+        "category": "Inline Review",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "inlineReview.acceptHunk",
+        "title": "Accept Change at Cursor",
+        "category": "Inline Review",
+        "enablement": "inlineReview.activeIsPending"
+      },
+      {
+        "command": "inlineReview.rejectHunk",
+        "title": "Reject Change at Cursor",
+        "category": "Inline Review",
+        "enablement": "inlineReview.activeIsPending"
+      },
+      {
+        "command": "inlineReview.nextHunk",
+        "title": "Next Change",
+        "category": "Inline Review",
+        "enablement": "inlineReview.hasPending"
+      },
+      {
+        "command": "inlineReview.previousHunk",
+        "title": "Previous Change",
+        "category": "Inline Review",
+        "enablement": "inlineReview.hasPending"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "inlineReview",
+          "title": "Inline Review",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "inlineReview": [
+        {
+          "id": "inlineReview.pending",
+          "name": "Pending Changes",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "inlineReview.pending",
+        "contents": "Inline Review is off for this project.\n[Enable](command:inlineReview.enable)\nIt adds a hook to .claude/settings.local.json in this project only.",
+        "when": "!inlineReview.enabled"
+      },
+      {
+        "view": "inlineReview.pending",
+        "contents": "No changes are waiting for your decision.",
+        "when": "inlineReview.enabled"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "inlineReview.keepAll",
+          "when": "view == inlineReview.pending",
+          "group": "navigation@1"
+        },
+        {
+          "command": "inlineReview.undoAll",
+          "when": "view == inlineReview.pending",
+          "group": "navigation@2"
+        },
+        {
+          "command": "inlineReview.revertLast",
+          "when": "view == inlineReview.pending",
+          "group": "navigation@3"
+        },
+        {
+          "command": "inlineReview.enable",
+          "when": "view == inlineReview.pending && !inlineReview.enabled"
+        },
+        {
+          "command": "inlineReview.disable",
+          "when": "view == inlineReview.pending && inlineReview.enabled"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "inlineReview.openDiff",
+          "when": "view == inlineReview.pending && viewItem != missing",
+          "group": "inline@1"
+        },
+        {
+          "command": "inlineReview.acceptFile",
+          "when": "view == inlineReview.pending",
+          "group": "inline@2"
+        },
+        {
+          "command": "inlineReview.rejectFile",
+          "when": "view == inlineReview.pending",
+          "group": "inline@3"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "inlineReview.acceptFile",
+          "when": "inlineReview.activeIsPending && !isInDiffEditor",
+          "group": "navigation@-3"
+        },
+        {
+          "command": "inlineReview.rejectFile",
+          "when": "inlineReview.activeIsPending && !isInDiffEditor",
+          "group": "navigation@-2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "inlineReview.acceptFile",
+          "when": "inlineReview.activeIsPending"
+        },
+        {
+          "command": "inlineReview.rejectFile",
+          "when": "inlineReview.activeIsPending"
+        },
+        {
+          "command": "inlineReview.openDiff",
+          "when": "inlineReview.activeIsPending"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "inlineReview.nextHunk",
+        "key": "alt+j",
+        "when": "editorTextFocus && inlineReview.activeIsPending"
+      },
+      {
+        "command": "inlineReview.previousHunk",
+        "key": "alt+k",
+        "when": "editorTextFocus && inlineReview.activeIsPending"
+      },
+      {
+        "command": "inlineReview.acceptHunk",
+        "key": "alt+i",
+        "when": "editorTextFocus && inlineReview.activeIsPending"
+      },
+      {
+        "command": "inlineReview.rejectHunk",
+        "key": "alt+o",
+        "when": "editorTextFocus && inlineReview.activeIsPending"
+      }
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node esbuild.mjs",
+    "test": "node test/run.mjs",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license -o inline-review.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/vscode": "~1.100.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "diff": "^10.0.1"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Inline Review changes project files and Claude Code settings."
+    },
+    "virtualWorkspaces": false
+  }
+}
