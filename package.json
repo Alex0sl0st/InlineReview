@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -312,6 +312,16 @@
       ]
     },
     "keybindings": [
+      {
+        "command": "inlineReview.acceptHunk",
+        "key": "alt+u",
+        "when": "editorTextFocus && inlineReview.activeIsPending && !inlineReview.changesHidden"
+      },
+      {
+        "command": "inlineReview.rejectHunk",
+        "key": "alt+i",
+        "when": "editorTextFocus && inlineReview.activeIsPending && !inlineReview.changesHidden"
+      },
       {
         "command": "inlineReview.nextHunk",
         "key": "alt+n",
