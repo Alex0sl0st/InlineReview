@@ -169,7 +169,7 @@ class App implements vscode.Disposable {
     if (changed.length > 0) {
       const names = changed.map((agent) => agent.name).join(' and ');
       const trust = changed.includes(CODEX)
-        ? ' Codex also needs your permission; Inline Review asks for it once Codex trusts this folder.'
+        ? ' Codex also needs your permission; Inline Review asks for it after you start a new Codex chat here.'
         : '';
       void vscode.window.showInformationMessage(
         `Inline Review is connected to ${names} in ${path.basename(dir)}. Start a new chat for it to work.${trust}`,

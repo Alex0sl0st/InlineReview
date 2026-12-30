@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review edits by Claude Code and Codex inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "license": "UNLICENSED",
   "engines": {

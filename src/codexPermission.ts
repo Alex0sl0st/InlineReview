@@ -20,7 +20,7 @@ export class CodexPermission implements vscode.Disposable {
     private readonly targets: () => HookTarget[],
     private readonly log: vscode.LogOutputChannel,
   ) {
-    // Codex writes there when the user trusts a folder, and only then shows the hooks.
+    // Codex writes there when the first new chat of a folder makes it trusted, and only then shows the hooks.
     fs.watchFile(this.config, { interval: CHECK_MS }, this.onConfigChanged);
   }
 
@@ -67,7 +67,7 @@ export class CodexPermission implements vscode.Disposable {
       );
     } else if (state === 'hidden') {
       void vscode.window.showInformationMessage(
-        `Codex does not see the Inline Review hooks of ${name}. Open a Codex chat there, trust the folder if it asks, then try again.`,
+        `Codex does not know the folder ${name} yet. Start a new Codex chat there, and Inline Review will ask for the permission by itself. If it does not, send a message in that chat.`,
       );
     } else {
       void vscode.window.showWarningMessage(
