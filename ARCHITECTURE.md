@@ -1,6 +1,6 @@
 # Architecture
 
-> Synced with commit `c1e18e7`, 2026-12-30. Update with `/project-map`.
+> Synced with commit `40a8a4c`, 2026-12-30. Update with `/project-map`.
 
 ## Overview
 
@@ -43,10 +43,20 @@ Claude Code runs it before and after each Edit or Write (`pre`, `post`) and each
 
 ### Project lifecycle (`src/project.ts`, `src/setup.ts`)
 
-- **Setup** turns review on or off for one project by editing its `.claude/settings.local.json` and `.codex/hooks.json`. Both Agents are always connected together, because unused hooks do nothing. A project counts as enabled if either file has our hook; nothing else records it. Global settings of the Agents are never touched, because they must be unaffected in other projects. The files are kept out of git through the repository's private exclude file; if git already tracks one, the user is asked first.
+- **Setup** turns review on or off for one project by editing its `.claude/settings.local.json` and `.codex/hooks.json`. Both Agents are always connected together, because unused hooks do nothing. A project counts as enabled if either file has our hook; nothing else records it. We never edit global settings of the Agents, because they must be unaffected in other projects. The one thing that ends up there is the permission for our Codex hooks, which Codex saves itself; see "Codex permission". The files are kept out of git through the repository's private exclude file; if git already tracks one, the user is asked first.
   When an enabled project opens, missing or outdated hooks are written automatically, also after the project folder was moved. An Agent session that is already running may not pick them up.
-  Codex silently skips our hooks until the user allows them, and again after their command or the project path changes. The extension only tells the user and never writes to `~/.codex/config.toml`, because this is a protection of Codex. Codex compares the path of `hooks.json` with case: hooks allowed for `c:\…` are not allowed for `C:\…`, which a chat may use after a window reload. If changes by Codex stop appearing, check this first.
 - **Project** represents one enabled workspace folder. It writes `alive.json`, watches the storage folder and the folders of Pending Files, and rebuilds all views after a short delay. It watches whole folders and filters by path, because file names may contain glob characters, as in `[id].tsx`. It also starts `sync`, asks the user about commands that changed more than 100 files, and checks git's HEAD log every second. That check is by time, because the user may have excluded `.git` from the editor's file watchers.
+
+### Codex permission (`src/codexPermission.ts`, `src/core/codexHooks.ts`)
+
+Codex silently skips our hooks until the user allows them, and again after their command or the project path changes. If changes by Codex stop appearing, check this first.
+
+- The extension asks the user once per project and window, and the menu has the same command. **Nothing is allowed without that click**, because hooks run outside the sandbox of Codex and this is its protection.
+- It starts the program that comes with the Codex extension as a separate `codex app-server`, and sends the same requests as the settings page of Codex. Codex computes the hash and writes its own `config.toml`; we never edit that file. These requests are not a promised API, so a Codex update may break them. The user is then sent to the Codex settings.
+- Only hooks with exactly the command we write are allowed. A changed command, other hooks and hooks the user has turned off are left alone.
+- Codex compares the path of `hooks.json` with case. Cursor uses `c:\…`, but a chat continued after a window reload may use `C:\…`, so the permission is given for both.
+- Codex shows project hooks only for a trusted folder. It marks the folder as trusted itself when a new chat starts in a mode that may edit files; opening an old chat is not enough. The extension watches `config.toml` for that moment. It never marks a folder as trusted, because that would turn on all Codex settings of the project, not only our hooks.
+- Chats that are already open notice the permission only after a window reload.
 
 ### Interface (`src/extension.ts`, `src/editorView.ts`, `src/insetHtml.ts`, `src/pendingList.ts`, `src/editorFiles.ts`)
 
@@ -66,7 +76,7 @@ Claude Code runs it before and after each Edit or Write (`pre`, `post`) and each
 
 ### Tests (`test`)
 
-Cover the review rules, setup and commits in real git repositories, and the hook run as a real process, including terminal commands. The interface has no automated tests; use `docs/manual-checklist.md`. Tests start through `test/run.mjs`, because Vitest breaks when the working folder has a lower-case drive letter, as in Cursor's terminal.
+Cover the review rules, setup and commits in real git repositories, and the hook run as a real process, including terminal commands. The Codex permission is tested against a stand-in for `codex app-server`, so a change in the real Codex is not noticed by the tests. The interface has no automated tests; use `docs/manual-checklist.md`. Tests start through `test/run.mjs`, because Vitest breaks when the working folder has a lower-case drive letter, as in Cursor's terminal.
 
 ## How the parts work together
 
