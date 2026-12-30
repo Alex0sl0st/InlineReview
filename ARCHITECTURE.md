@@ -1,12 +1,12 @@
 # Architecture
 
-> Synced with commit `32059a4` plus the uncommitted Hide Changes work (version 0.2.0), 2026-12-30. Update with `/project-map`.
+> Synced with commit `d622bf6`, 2026-12-30. Update with `/project-map`.
 
 ## Overview
 
-Inline Review is a local Cursor extension, built for one user on Windows and not published. It shows the edits Claude Code made directly inside the normal, editable file: added lines green, removed lines red, with Accept and Reject. Terms such as Baseline, Pending File and Pending Hunk are defined in `GLOSSARY.md`.
+Inline Review is a local Cursor extension, built for one user on Windows and not published. It shows the changes Claude Code made, with its edit tools or with terminal commands, directly inside the normal, editable file: added lines green, removed lines red, with Accept and Reject. A deleted file is shown as its old text. Terms such as Baseline, Pending File and Pending Hunk are defined in `GLOSSARY.md`.
 
-Main idea: Claude edits files on disk without waiting. Just before each edit, a Claude Code hook saves the old content (the Baseline). The extension compares the current file with that Baseline. Accept moves a change into the Baseline, Reject moves the Baseline back into the file, and once nothing differs the Baseline is deleted. There is no history and no comparison with git, because accepted changes must stop being highlighted before a commit.
+Main idea: Claude edits files on disk without waiting. Just before each edit, a Claude Code hook saves the old content (the Baseline). The extension compares the current file with that Baseline. Accept moves a change into the Baseline, Reject moves the Baseline back into the file, and once nothing differs the Baseline is deleted. For terminal commands, which do not say in advance what they will change, the old content comes from a Working Copy of the project instead. The Baseline is never taken from git HEAD, because accepted changes must stop being highlighted before a commit. Git is only read to notice commits, which count as Accept, and to ignore changes that come from git switching commits.
 
 There are two programs, bundled separately by esbuild from TypeScript: the extension, and a short-lived hook script that Claude Code starts with Node.js. They never talk directly; they share files in a storage folder.
 
@@ -20,17 +20,23 @@ Comparison, storage, decisions and editing of Claude settings. **Must not import
 - **Store.** One folder per project, outside the project itself. An entry is a metadata file plus the raw Baseline bytes; a new file has no Baseline content. The metadata file is written last, so a visible entry is always complete. Changes to entries take a lock, because the hook and the extension write at the same time.
 - **Decisions** (`Reviewer`). All operations of one project, including reading the view, run in a single queue. Otherwise a refresh could delete an entry halfway through a decision.
   - Every decision re-reads the file and refuses if the hunk no longer matches what was shown. This protects against Claude editing during a click.
-  - Accept changes only the Baseline. Reject changes the project file and also raises the entry's `revision`.
+  - Accept changes only the Baseline, Reject only the project file. Both raise the entry's `revision` if the file stays pending. It protects the Baseline from late hook calls and is also the "decided" number shown to the user.
   - An entry disappears by itself only when the file on disk equals the Baseline and there are no unsaved changes.
   - The last 20 decisions can be reverted. They live in memory only, so a window reload loses them. Reverting a Reject refuses if the file has changed since.
 - **Settings.** Adds and removes our hook in Claude's settings text while keeping everything else, and refuses invalid JSON. Our hook is recognised by its script path ending in `local.inline-review/hook/hook.js`. Changing the extension id or that path would orphan the hooks in projects that are already enabled.
+- **Working Copy** (`workspace.ts`). The state of the project's text files at the last check, kept in the storage folder. `shell-pre` updates it and saves the state as a run; `shell-post` updates it again and compares with that run. Each command has its own run, so parallel and denied commands do not mix. Only files whose size or time changed are read.
+  - It never accepts anything. The user's own edits between commands are absorbed, so they are not shown.
+  - Skipped: folders in the `inlineReview.ignoredFolders` setting, `.git`, links, notebooks, binary files, files over 1 MB, and `.env` and key files, so that secrets are not copied. Git-ignored files are included on purpose. Above 20,000 files there is no Working Copy.
+  - When a file stops being pending, its content is saved as settled. A command still running compares with that; otherwise a Reject made meanwhile would come back as Claude's change.
+  - It is deleted by Disable, or after 30 days without opening the project. Pending Files stay in the second case.
+- **Git** (`gitMoves.ts`, `commits.ts`). Both read git's log of HEAD. The first hides files that only moved with HEAD (checkout, pull, merge, rebase, reset), but keeps uncommitted work that git threw away visible, so Reject can bring it back. The second accepts what a commit contains. If git fails, everything is shown rather than hidden.
 
 ### Hook script (`src/hook`)
 
-Claude Code runs it before (`pre`) and after (`post`) each Edit or Write. `pre` saves a candidate copy; `post` runs only after a successful edit and turns the candidate into a Pending File. Two steps are needed because the user can deny an edit; without confirmation, their own later typing would appear as pending.
+Claude Code runs it before and after each Edit or Write (`pre`, `post`) and each Bash or PowerShell command (`shell-pre`, `shell-post`, also after a failed command, since it may have changed files). The extension itself runs `sync` when a project opens, in a separate process so that the first copy does not freeze the editor. For edits, `pre` saves a candidate copy; `post` runs only after a successful edit and turns the candidate into a Pending File. Two steps are needed because the user can deny an edit; without confirmation, their own later typing would appear as pending.
 
 - It must never affect Claude: it prints nothing, always exits with 0, and reports errors only to `hook.log` in the storage folder.
-- It does nothing unless the extension is running for that project. It checks the process id in `alive.json`.
+- It does nothing unless the extension is running for that project. It checks the process id in `alive.json`. Only `sync` skips this check, and only `sync` may fail with an error, which the extension shows.
 - `pre` saves a candidate even when the file is already pending, because the user may resolve the file before the edit lands.
 - Parallel edits can be confirmed out of order. The earliest copy wins, but only while `revision` is 0, that is, before the user has decided anything.
 - Skipped: files outside the project, files over 1 MB, notebooks, and anything that is not UTF-8 text.
@@ -38,7 +44,8 @@ Claude Code runs it before (`pre`) and after (`post`) each Edit or Write. `pre` 
 ### Project lifecycle (`src/project.ts`, `src/setup.ts`)
 
 - **Setup** turns review on or off for one project by editing its `.claude/settings.local.json`. That file is the only record of whether a project is enabled. Global Claude settings are never touched, because Claude must be unaffected in other projects. The file is kept out of git through the repository's private exclude file, so nothing the project shares changes.
-- **Project** represents one enabled workspace folder. It writes `alive.json`, watches the storage folder and the folders of Pending Files, and rebuilds all views after a short delay. It watches whole folders and filters by path, because file names may contain glob characters, as in `[id].tsx`.
+  When an enabled project opens, hooks written by an older version are replaced automatically. A Claude session that is already running may not pick them up.
+- **Project** represents one enabled workspace folder. It writes `alive.json`, watches the storage folder and the folders of Pending Files, and rebuilds all views after a short delay. It watches whole folders and filters by path, because file names may contain glob characters, as in `[id].tsx`. It also starts `sync`, asks the user about commands that changed more than 100 files, and checks git's HEAD log every second. That check is by time, because the user may have excluded `.git` from the editor's file watchers.
 
 ### Interface (`src/extension.ts`, `src/editorView.ts`, `src/insetHtml.ts`, `src/pendingList.ts`, `src/editorFiles.ts`)
 
@@ -47,19 +54,21 @@ Claude Code runs it before (`pre`) and after (`post`) each Edit or Write. `pre` 
 - **Editor view** draws green lines as decorations and removed lines as insets: small web views placed between editor lines, which also hold the buttons.
   - Insets need the proposed API `editorInsets`, since no public API was found that draws lines missing from the file. The user must allow the extension in `~/.cursor/argv.json` and fully restart Cursor. A Cursor update may break this, so there is a fallback with CodeLens buttons, hover text and a diff tab.
   - Each inset is a full web view, so only hunks near the visible lines get one.
+  - A bar above the first line shows the progress of the file with Accept All and Reject All. It is created before the other insets, because insets above the same line are drawn in creation order. It scrolls away with the text, since there is no API for a fixed bar, so the status bar repeats the counter.
+  - A deleted file has no document, so a read-only one with its old text stands in for it. After the decision its tab closes, and a restored file opens instead.
   - Nothing is drawn while the open document differs from the compared text. This happens briefly after a change on disk; the document's change event triggers the next drawing.
-  - Hide Changes turns off all drawing in the window and decides nothing. The list and counter keep working. Accept and Reject at the cursor do nothing while hidden, so the user never decides on something they cannot see, and a revert turns drawing back on. The state lives in memory only: a window reload always starts with changes shown.
+  - Hide Changes turns off all drawing in the window except the file bar and decides nothing. The list and counters keep working, and rejecting a whole file asks first. Accept and Reject at the cursor do nothing while hidden, so the user never decides on something they cannot see, and a revert turns drawing back on. The state lives in memory only: a window reload always starts with changes shown.
 - **Editor files** implements `Files`. A document with unsaved changes is edited in the editor and left unsaved. Otherwise the file is written straight to disk, because saving through the editor could run a formatter and create new changes. Rejected new files go to the Recycle Bin.
 
 ### Tests (`test`)
 
-Cover the review rules, setup in real git repositories, and the hook run as a real process. The interface has no automated tests; use `docs/manual-checklist.md`. Tests start through `test/run.mjs`, because Vitest breaks when the working folder has a lower-case drive letter, as in Cursor's terminal.
+Cover the review rules, setup and commits in real git repositories, and the hook run as a real process, including terminal commands. The interface has no automated tests; use `docs/manual-checklist.md`. Tests start through `test/run.mjs`, because Vitest breaks when the working folder has a lower-case drive letter, as in Cursor's terminal.
 
 ## How the parts work together
 
 - **The storage folder is the contract** between the hook and the extension. It lives in the extension's Cursor global storage. Both programs use the same `Store` code, but the installed script is a copy made when the extension activates, so a format change must tolerate entries written by the previous version.
 - **Paths are compared by a hash of the normalized path**, lower-cased on Windows, because Claude and Cursor may write the same path differently. Never compare raw path strings.
-- **Not visible by design:** changes and deletions made by shell commands, and edits made while the extension is not running. Watching the whole project was rejected as too complex.
+- **Not visible by design:** changes made while the extension is not running, what a background command changes after it has started, and terminal changes in files the Working Copy skips. A file the user saves while a command runs is attributed to Claude.
 - **The user's own typing in a Pending File is highlighted too.** The Baseline does not know who made a change.
 - **Errors:** the hook logs and stays silent. The interface shows a message and refreshes. Keep All and Undo All finish the remaining files and then list the failures.
 
@@ -70,6 +79,20 @@ Cover the review rules, setup in real git repositories, and the hook run as a re
 3. The project watcher notices the new entry, compares, and updates the list, the counter and any open editor.
 
 If the edit is denied, `post` never runs and the candidate is removed on a later activation, once it is a day old. If the hook fails, the edit still goes through but may not be highlighted.
+
+### Claude runs a terminal command
+
+1. The hook runs `shell-pre`: it updates the Working Copy and saves the run.
+2. The command changes, creates or deletes files.
+3. The hook runs `shell-post`: it compares, leaves out what git only moved, and makes the rest pending. If an entry already exists, the earliest Baseline wins, as with parallel edits, so a file edited during a long command appears once.
+4. If more than 100 files changed, they are stored as a batch and the user is asked first. Without an answer the question returns when the project is next opened.
+
+### A commit accepts changes
+
+1. The project notices new lines in git's log of HEAD. Only ordinary, amended, first and conflict-resolving commits count. Who made the commit does not matter, by the user's choice, so a change that Claude makes and commits at once may never be shown.
+2. A file equal to its committed version is accepted whole. Otherwise the committed text becomes the Baseline, and the rest keeps waiting.
+3. If the Baseline held uncommitted work of the user, only hunks that are in the commit are accepted. Otherwise that work would look like Claude's change, and Reject would delete it.
+4. One commit is one decision for reverting. The place already read is saved, so commits made while Cursor was closed count too, and a reverted commit is not accepted again.
 
 ### The user rejects one change
 
