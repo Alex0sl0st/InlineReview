@@ -1,10 +1,10 @@
 # Architecture
 
-> Synced with commit `40a8a4c`, 2026-12-30. Update with `/project-map`.
+> Synced with commit `568d608`, 2026-12-30. Update with `/project-map`.
 
 ## Overview
 
-Inline Review is a local Cursor extension, built for one user on Windows and not published. It shows the changes an Agent (Claude Code or Codex) made, with its edit tools or with terminal commands, directly inside the normal, editable file: added lines green, removed lines red, with Accept and Reject. A deleted file is shown as its old text. Terms such as Baseline, Pending File and Pending Hunk are defined in `GLOSSARY.md`.
+Inline Review is a local Cursor extension, built for one user on Windows. The source is public on GitHub, but the extension is not in the Marketplace, which does not accept the proposed API it needs; users build it from source by `docs/setup.md`. It shows the changes an Agent (Claude Code or Codex) made, with its edit tools or with terminal commands, directly inside the normal, editable file: added lines green, removed lines red, with Accept and Reject. A deleted file is shown as its old text. Terms such as Baseline, Pending File and Pending Hunk are defined in `GLOSSARY.md`.
 
 Main idea: an Agent edits files on disk without waiting. Just before each Claude edit, a hook saves the old content (the Baseline). The extension compares the current file with that Baseline. Accept moves a change into the Baseline, Reject moves the Baseline back into the file, and once nothing differs the Baseline is deleted. For terminal commands and all Codex edits, where the hook does not work out in advance which files will change, the old content comes from a Working Copy of the project instead. The Baseline is never taken from git HEAD, because accepted changes must stop being highlighted before a commit. Git is only read to notice commits, which count as Accept, and to ignore changes that come from git switching commits.
 
@@ -76,7 +76,7 @@ Codex silently skips our hooks until the user allows them, and again after their
 
 ### Tests (`test`)
 
-Cover the review rules, setup and commits in real git repositories, and the hook run as a real process, including terminal commands. The Codex permission is tested against a stand-in for `codex app-server`, so a change in the real Codex is not noticed by the tests. The interface has no automated tests; use `docs/manual-checklist.md`. Tests start through `test/run.mjs`, because Vitest breaks when the working folder has a lower-case drive letter, as in Cursor's terminal.
+Cover the review rules, setup and commits in real git repositories, and the hook run as a real process, including terminal commands. The Codex permission is tested against a stand-in for `codex app-server`, so a change in the real Codex is not noticed by the tests. The interface has no automated tests; use `docs/manual-checklist.md`. Only tests in `test` run, so that files agents create in the git-ignored `playground` do not count. Tests start through `test/run.mjs`, because Vitest breaks when the working folder has a lower-case drive letter, as in Cursor's terminal.
 
 ## How the parts work together
 
