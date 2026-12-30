@@ -2,3 +2,5 @@
 !package.json
 !dist/*.js
 !media/**
+!LICENSE
+!THIRD_PARTY_NOTICES.txt
