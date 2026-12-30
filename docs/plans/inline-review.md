@@ -190,7 +190,7 @@ projects/<projectKey>/
 - **Details**:
   - Own icon in the activity bar with a badge. Each row shows file name, folder and number of hunks; clicking opens the file at its first hunk. Row buttons: Accept File, Reject File. Title buttons: Keep All, Undo All, Revert Last Decision.
   - Accept File and Reject File also appear in the editor title of a Pending File. The status bar shows the counter.
-  - Shortcuts, active only in a Pending File: `Alt+J` next hunk, `Alt+K` previous, `Alt+I` accept, `Alt+O` reject. After the last hunk, next goes to the next Pending File. `Ctrl+Alt` and `Alt+Shift` are avoided: they type characters or switch the layout on a Ukrainian keyboard setup.
+  - Shortcuts, active only in a Pending File: `Alt+J` next hunk, `Alt+K` previous. Accept and Reject have no default shortcut, so they cannot be pressed by accident; the commands exist and the user can assign keys. After the last hunk, next goes to the next Pending File. `Ctrl+Alt` and `Alt+Shift` are avoided: they type characters or switch the layout on a Ukrainian keyboard setup.
 
 ### 3.8 Build order
 
