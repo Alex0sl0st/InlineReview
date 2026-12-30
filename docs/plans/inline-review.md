@@ -14,7 +14,7 @@ Features:
 - Claude writes to disk without waiting; the user reviews afterwards.
 - Accept/Reject on each Pending Hunk and on each Pending File.
 - Keep All runs at once. Undo All asks for confirmation. Both can be reverted with a separate command.
-- After Accept, the next Claude edit shows only what is new. Undecided hunks stay until decided, also after a Cursor restart and a git commit.
+- After Accept, the next Claude edit shows only what is new. Undecided hunks stay until decided, also after a Cursor restart. A git commit accepts what it contains, see 3.10.
 - Side list of Pending Files with a counter. Files are never opened automatically.
 - Keyboard shortcuts for moving between hunks.
 - A new file is shown fully green; Reject deletes it after confirmation.
@@ -220,6 +220,17 @@ projects/<projectKey>/
   - More than 100 changed files: the user is asked first.
   - `sync` runs in a separate process when the project is opened. It also deletes unused contents and runs older than 24 hours.
   - Disable deletes everything except Baselines. The Working Copy is also deleted after 30 days without opening the project.
+
+### 3.10 Accept on commit
+
+- **Decision**: Changes that go into a commit are accepted, whoever made the commit, also one made while Cursor was closed. The setting `inlineReview.acceptOnCommit` is on by default.
+- **Why**: The user commits after reviewing, so files that keep waiting afterwards are noise.
+- **Rejected**: Leaving out commits made by Claude. It would be safer, but the user preferred one simple rule. A change that Claude makes and commits in the same command is therefore never shown.
+- **Details**:
+  - New lines in git's log of HEAD (`logs/HEAD`) that start with `commit` count: ordinary, amended, first and conflict-resolving commits. Pull, automatic merge, rebase, cherry-pick, reset and branch switches do not.
+  - The log is checked every second and on each refresh. `commits.json` keeps the place already read. When a project is first opened, older commits are skipped.
+  - If the file equals the committed one, it is accepted whole. Otherwise the committed text becomes the Baseline. If the Baseline held uncommitted work of the user, only hunks that the commit contains are accepted, so that this work never turns into a pending change.
+  - One commit is one decision for Revert Last Decision. A reverted commit is not accepted again.
 
 ## Walkthrough
 

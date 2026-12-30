@@ -1,3 +1,4 @@
+import type { CommittedFile } from './commits';
 import { type Hunk, diffLines, sameHunk } from './diff';
 import type { Baseline, Store } from './store';
 import { decodeText, joinLines, replaceLines, sameLines, splitLines } from './text';
@@ -142,6 +143,59 @@ export class Reviewer {
       const view = await this.look(entry.path);
       return view && this.rejectEntry(entry, view);
     });
+  }
+
+  /** Accepts what went into a commit, as one decision. Returns how many files that touched. */
+  acceptCommitted(files: CommittedFile[]): Promise<number> {
+    return this.serial(async () => {
+      const steps: Step[] = [];
+      for (const committed of files) {
+        const view = await this.look(committed.path);
+        const entry = this.store.get(committed.path);
+        if (!view || !entry) continue;
+        if (!view.dirty && sameText(committed.after, view.currentText)) {
+          steps.push(this.acceptEntry(entry));
+          continue;
+        }
+        const base = this.committedBase(entry, view, committed);
+        if (base === undefined) continue;
+        this.store.put({ ...entry, base: Buffer.from(base), revision: entry.revision + 1 });
+        steps.push({ kind: 'accept', before: entry, line: 0 });
+      }
+      if (steps.length > 0) this.record(steps);
+      return steps.length;
+    });
+  }
+
+  /** The new Baseline when only a part of the changes was committed, undefined when nothing can be accepted. */
+  private committedBase(entry: Baseline, view: PendingView, { before, after }: CommittedFile): string | undefined {
+    if (after === null) return undefined;
+    const oldBase = entry.base === null ? null : view.baseText;
+    if (sameText(oldBase, after)) return undefined;
+    const current = view.currentText;
+    if (sameText(oldBase, before)) {
+      // Git may store LF for a file that has CRLF on disk.
+      const isConverted = (current ?? view.baseText).includes('\r\n') && !after.includes('\r\n');
+      return isConverted ? after.replace(/\n/g, '\r\n') : after;
+    }
+    // The Baseline holds uncommitted work of the user, so take over only the changes the commit has too.
+    if (oldBase === null || current === null) return undefined;
+    const now = splitLines(current);
+    const left = diffLines(splitLines(after).lines, now.lines);
+    const isLeft = (hunk: Hunk) =>
+      left.some(
+        (other) =>
+          other.currentStart <= hunk.currentStart + hunk.currentLines.length &&
+          hunk.currentStart <= other.currentStart + other.currentLines.length,
+      );
+    const accepted = view.hunks.filter((hunk) => !isLeft(hunk));
+    if (accepted.length === 0) return undefined;
+    const base = accepted.reduceRight(
+      (lines, hunk) =>
+        replaceLines(lines, hunk.baseStart, hunk.baseLines.length, now, hunk.currentStart, hunk.currentLines.length),
+      splitLines(oldBase),
+    );
+    return joinLines(base);
   }
 
   revertLast(): Promise<RevertResult> {

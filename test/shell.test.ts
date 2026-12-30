@@ -10,6 +10,7 @@ import { removeOldWorkspaces, removeWorkspace, saveConfig } from '../src/core/wo
 import { TestFiles, temporaryFolder } from './helpers';
 
 const script = path.resolve('node_modules/.cache/inline-review-test/shell-hook.js');
+const config = { ignoredFolders: ['node_modules', 'dist'], acceptOnCommit: false };
 let projects: string;
 let project: string;
 let storeDir: string;
@@ -26,7 +27,7 @@ beforeEach(() => {
   storeDir = path.join(projects, 'one');
   fs.mkdirSync(project);
   store = new Store(storeDir);
-  saveConfig(storeDir, ['node_modules', 'dist']);
+  saveConfig(storeDir, config);
   fs.writeFileSync(path.join(storeDir, 'alive.json'), JSON.stringify({ pid: process.pid }));
 });
 
@@ -252,6 +253,23 @@ test('changes committed by the same command are shown', async () => {
     git('commit', '-qm', '3');
   });
   expect(pending()).toEqual({ 'a.js': 'a0', 'b.js': null });
+});
+
+test('changes committed by the same command are not shown when a commit counts as Accept', async () => {
+  saveConfig(storeDir, { ...config, acceptOnCommit: true });
+  git('init', '-q', '-b', 'main');
+  write('a.js', 'a0');
+  write('b.js', 'b0');
+  git('add', '.');
+  git('commit', '-qm', '1');
+  await command(() => {
+    write('a.js', 'a1');
+    write('new.js', 'n');
+    git('add', '.');
+    git('commit', '-qm', '2');
+    write('b.js', 'b1');
+  });
+  expect(pending()).toEqual({ 'b.js': 'b0' });
 });
 
 test('more than 100 files wait for an answer', async () => {

@@ -21,7 +21,7 @@ export interface FileChange {
 const MOVES = /^(checkout|switch|pull|merge|rebase|reset)\b/;
 const NOTHING = /^0+$/;
 
-const key = (file: string) => (process.platform === 'win32' ? file.toLowerCase() : file);
+export const gitPathKey = (file: string) => (process.platform === 'win32' ? file.toLowerCase() : file);
 
 export function gitPosition(projectDir: string): GitPosition | undefined {
   for (let root = path.resolve(projectDir); ; root = path.dirname(root)) {
@@ -37,10 +37,9 @@ export function gitPosition(projectDir: string): GitPosition | undefined {
   }
 }
 
-function headSteps({ headLog, size }: GitPosition) {
-  if ((fs.statSync(headLog, { throwIfNoEntry: false })?.size ?? 0) <= size) return [];
-  const added = fs.readFileSync(headLog).subarray(size).toString('utf8');
-  return added.split('\n').flatMap((line) => {
+/** Moves of HEAD described in a part of its log. */
+export function headSteps(log: Buffer) {
+  return log.toString('utf8').split('\n').flatMap((line) => {
     const match = /^([0-9a-f]+) ([0-9a-f]+) [^\t]*\t?(.*)$/.exec(line);
     return match ? [{ from: match[1]!, to: match[2]!, message: match[3]! }] : [];
   });
@@ -62,7 +61,7 @@ function readTree(root: string, commit: string) {
   if (NOTHING.test(commit)) return tree;
   for (const line of git(root, 'ls-tree', '-r', '-z', '--full-tree', commit).split('\0')) {
     const tab = line.indexOf('\t');
-    if (tab > 0) tree.set(key(line.slice(tab + 1)), line.slice(0, tab).split(' ')[2]!);
+    if (tab > 0) tree.set(gitPathKey(line.slice(tab + 1)), line.slice(0, tab).split(' ')[2]!);
   }
   return tree;
 }
@@ -80,15 +79,22 @@ function isBlob(content: Buffer | null, id: string | undefined): boolean {
 
 /**
  * Paths whose change is only git moving to another commit: a branch switch, a pull and the like.
- * Uncommitted edits that git threw away are not among them, and neither is what the command itself committed.
+ * Uncommitted edits that git threw away are not among them. What the command itself committed is,
+ * only if a commit counts as a decision.
  */
-export function movedByGit(position: GitPosition | undefined, changes: FileChange[]): Set<string> {
+export function movedByGit(
+  position: GitPosition | undefined,
+  changes: FileChange[],
+  acceptCommitted: boolean,
+): Set<string> {
   const moved = new Set<string>();
   if (!position || changes.length === 0) return moved;
   try {
-    const steps = headSteps(position);
-    if (!steps.some((step) => step.from !== step.to && MOVES.test(step.message))) return moved;
-    const { root } = position;
+    const { root, headLog, size } = position;
+    if ((fs.statSync(headLog, { throwIfNoEntry: false })?.size ?? 0) <= size) return moved;
+    const steps = headSteps(fs.readFileSync(headLog).subarray(size));
+    const isMove = (step: (typeof steps)[number]) => step.from !== step.to && MOVES.test(step.message);
+    if (!steps.some((step) => isMove(step) || (acceptCommitted && step.message.startsWith('commit')))) return moved;
     const before = readTree(root, steps[0]!.from);
     const after = readTree(root, steps.at(-1)!.to);
     const committed = new Set<string>();
@@ -97,12 +103,12 @@ export function movedByGit(position: GitPosition | undefined, changes: FileChang
       const names = NOTHING.test(step.from)
         ? [...readTree(root, step.to).keys()]
         : git(root, 'diff', '--name-only', '--no-renames', '-z', step.from, step.to).split('\0');
-      for (const name of names) committed.add(key(name));
+      for (const name of names) committed.add(gitPathKey(name));
     }
     for (const change of changes) {
-      const name = key(path.relative(root, change.path).split(path.sep).join('/'));
-      if (committed.has(name)) continue;
-      if (isBlob(change.before, before.get(name)) && isBlob(change.after, after.get(name))) moved.add(change.path);
+      const name = gitPathKey(path.relative(root, change.path).split(path.sep).join('/'));
+      if (committed.has(name) ? !acceptCommitted : !isBlob(change.before, before.get(name))) continue;
+      if (isBlob(change.after, after.get(name))) moved.add(change.path);
     }
   } catch {
     // Without an answer from git, show everything rather than hide a real change.

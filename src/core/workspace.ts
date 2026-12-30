@@ -11,8 +11,8 @@ const BATCH_LIMIT = 100;
 const RUN_KEPT_MS = 24 * 60 * 60 * 1000;
 const BEFORE_WAIT_MS = 10_000;
 const AFTER_WAIT_MS = 20_000;
-/** Used until the extension has written the user's setting. */
-const FALLBACK_IGNORED = ['node_modules'];
+/** Used until the extension has written the user's settings. */
+const FALLBACK_CONFIG: Config = { ignoredFolders: ['node_modules'], acceptOnCommit: false };
 
 /** Size, modification time and content hash. The hash is null for files we do not review. */
 type Entry = [size: number, mtimeMs: number, hash: string | null];
@@ -45,8 +45,14 @@ function isMissing(error: unknown) {
   return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
 }
 
-export function saveConfig(storeDir: string, ignoredFolders: string[]) {
-  writeWhole(path.join(storeDir, 'config.json'), JSON.stringify({ ignoredFolders }));
+/** Settings of the user that the hook script needs. */
+export interface Config {
+  ignoredFolders: string[];
+  acceptOnCommit: boolean;
+}
+
+export function saveConfig(storeDir: string, config: Config) {
+  writeWhole(path.join(storeDir, 'config.json'), JSON.stringify(config));
 }
 
 /** Deletes everything kept for terminal commands. Files waiting for a decision stay. */
@@ -101,7 +107,7 @@ export class Workspace {
     this.locked(AFTER_WAIT_MS, () => {
       this.dropOldRuns();
       try {
-        this.saveIndex(this.scan(this.readIndex() ?? new Map(), this.ignoredFolders()));
+        this.saveIndex(this.scan(this.readIndex() ?? new Map(), this.config().ignoredFolders));
       } catch (error) {
         // An empty index tells the hook not to walk a huge project before every command.
         if (error instanceof TooManyFiles) writeWhole(this.indexPath, JSON.stringify({ tooMany: true }));
@@ -117,7 +123,7 @@ export class Workspace {
     this.locked(BEFORE_WAIT_MS, () => {
       const known = this.readIndex();
       if (known === null) return;
-      const ignored = this.ignoredFolders();
+      const ignored = this.config().ignoredFolders;
       const files = this.scan(known ?? new Map(), ignored);
       this.saveIndex(files);
       const run = { startedAt, ignored, git: gitPosition(this.projectDir), files: [...files] };
@@ -174,7 +180,7 @@ export class Workspace {
         at: old?.at ?? run.startedAt,
       });
     }
-    const moved = movedByGit(run.git, changes);
+    const moved = movedByGit(run.git, changes, this.config().acceptOnCommit);
     return changes
       .filter((change) => !moved.has(change.path))
       .map((change) => ({ path: change.path, base: change.before, capturedAt: change.at, revision: 0 }));
@@ -239,14 +245,13 @@ export class Workspace {
     };
   }
 
-  private ignoredFolders(): string[] {
+  private config(): Config {
     try {
-      const { ignoredFolders } = JSON.parse(fs.readFileSync(path.join(this.store.dir, 'config.json'), 'utf8'));
-      if (Array.isArray(ignoredFolders)) return ignoredFolders.map(String);
+      return { ...FALLBACK_CONFIG, ...JSON.parse(fs.readFileSync(path.join(this.store.dir, 'config.json'), 'utf8')) };
     } catch (error) {
       if (!isMissing(error)) throw error;
+      return FALLBACK_CONFIG;
     }
-    return FALLBACK_IGNORED;
   }
 
   /** Undefined when there is no copy yet, null when the project is too big for one. */

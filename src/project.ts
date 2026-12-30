@@ -2,6 +2,7 @@ import { type ChildProcess, execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { CommitLog } from './core/commits';
 import { type PendingView, Reviewer } from './core/decisions';
 import { Store, pathKey } from './core/store';
 import { saveConfig } from './core/workspace';
@@ -9,6 +10,8 @@ import { editorFiles } from './editorFiles';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REFRESH_DELAY_MS = 150;
+const COMMIT_CHECK_MS = 1000;
+const MESSAGE_MS = 6000;
 
 /** One Enabled Project that is open in this window. */
 export class Project implements vscode.Disposable {
@@ -17,6 +20,9 @@ export class Project implements vscode.Disposable {
   views = new Map<string, PendingView>();
 
   private readonly store: Store;
+  private readonly commits: CommitLog;
+  private watchedLog: string | undefined;
+  private readonly onHeadMoved = () => this.scheduleRefresh();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private readonly storeWatchers: vscode.FileSystemWatcher[];
@@ -37,6 +43,7 @@ export class Project implements vscode.Disposable {
     this.store = new Store(storeDir);
     this.store.dropOldCopies(DAY_MS);
     this.reviewer = new Reviewer(this.store, editorFiles);
+    this.commits = new CommitLog(storeDir, dir);
     fs.writeFileSync(path.join(storeDir, 'project.json'), JSON.stringify({ path: dir }));
     fs.writeFileSync(this.alivePath, JSON.stringify({ pid: process.pid }));
     this.storeWatchers = [
@@ -51,8 +58,16 @@ export class Project implements vscode.Disposable {
 
   /** The hook script cannot read editor settings, so it gets them in a file. */
   updateConfig() {
-    const settings = vscode.workspace.getConfiguration('inlineReview', vscode.Uri.file(this.dir));
-    saveConfig(this.storeDir, settings.get<string[]>('ignoredFolders', []));
+    const ignoredFolders = this.settings.get<string[]>('ignoredFolders', []);
+    saveConfig(this.storeDir, { ignoredFolders, acceptOnCommit: this.acceptOnCommit });
+  }
+
+  private get settings() {
+    return vscode.workspace.getConfiguration('inlineReview', vscode.Uri.file(this.dir));
+  }
+
+  private get acceptOnCommit() {
+    return this.settings.get<boolean>('acceptOnCommit', true);
   }
 
   get list(): PendingView[] {
@@ -84,6 +99,7 @@ export class Project implements vscode.Disposable {
     this.disposed = true;
     clearTimeout(this.timer);
     this.syncing?.kill();
+    if (this.watchedLog) fs.unwatchFile(this.watchedLog, this.onHeadMoved);
     for (const watcher of this.storeWatchers) watcher.dispose();
     for (const watcher of this.folderWatchers.values()) watcher.dispose();
     this.changed.dispose();
@@ -149,6 +165,7 @@ export class Project implements vscode.Disposable {
   }
 
   private async reload() {
+    await this.acceptCommitted();
     try {
       const views = new Map<string, PendingView>();
       for (const entry of this.store.list()) {
@@ -166,6 +183,33 @@ export class Project implements vscode.Disposable {
     } catch (error) {
       this.log.error(`Refresh failed: ${error}`);
     }
+  }
+
+  private async acceptCommitted() {
+    if (this.disposed) return;
+    try {
+      this.watchHead();
+      let count = 0;
+      // Commits are read even when the setting is off, so turning it on does not bring up old ones.
+      const files = this.acceptOnCommit ? this.store.list().map((entry) => entry.path) : [];
+      await this.commits.read(files, async (committed) => {
+        count += await this.reviewer.acceptCommitted(committed);
+      });
+      if (count === 0) return;
+      const text = `$(check) Accepted ${count} committed ${count === 1 ? 'file' : 'files'}`;
+      vscode.window.setStatusBarMessage(text, MESSAGE_MS);
+    } catch (error) {
+      this.log.warn(`Cannot check for commits: ${error}`);
+    }
+  }
+
+  /** Checked by time: editor file watchers may be set up to ignore .git. */
+  private watchHead() {
+    const headLog = this.commits.headLog;
+    if (headLog === this.watchedLog) return;
+    if (this.watchedLog) fs.unwatchFile(this.watchedLog, this.onHeadMoved);
+    this.watchedLog = headLog;
+    if (headLog) fs.watchFile(headLog, { interval: COMMIT_CHECK_MS }, this.onHeadMoved);
   }
 
   private watchFolders() {

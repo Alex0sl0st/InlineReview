@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -20,6 +20,12 @@
     "configuration": {
       "title": "Inline Review",
       "properties": {
+        "inlineReview.acceptOnCommit": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Accept changes once they are committed to git. Pulling, merging or switching branches accepts nothing."
+        },
         "inlineReview.ignoredFolders": {
           "type": "array",
           "items": {

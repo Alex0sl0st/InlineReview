@@ -37,7 +37,7 @@ _Avoid_: блок, diff, правка
 _Avoid_: змінений файл, modified file
 
 **Accept**:
-Рішення залишити зміну: вона входить у **Baseline**. Стосується одного **Pending Hunk** або цілого **Pending File**.
+Рішення залишити зміну: вона входить у **Baseline**. Стосується одного **Pending Hunk** або цілого **Pending File**. Коміт зміни теж є таким рішенням.
 _Avoid_: approve, apply, коміт
 
 **Reject**:
