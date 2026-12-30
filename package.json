@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review edits by Claude Code and Codex inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -171,6 +171,12 @@
         "enablement": "inlineReview.hasPending"
       },
       {
+        "command": "inlineReview.allowCodexHooks",
+        "title": "Allow Codex Hooks",
+        "category": "Inline Review",
+        "enablement": "inlineReview.enabled"
+      },
+      {
         "command": "inlineReview.openSettings",
         "title": "Open Settings",
         "category": "Inline Review"
@@ -244,6 +250,10 @@
         },
         {
           "command": "inlineReview.disable",
+          "when": "view == inlineReview.pending && inlineReview.enabled"
+        },
+        {
+          "command": "inlineReview.allowCodexHooks",
           "when": "view == inlineReview.pending && inlineReview.enabled"
         },
         {

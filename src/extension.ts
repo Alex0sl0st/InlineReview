@@ -1,9 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { CodexPermission } from './codexPermission';
 import type { BatchResult, PendingView, RevertResult } from './core/decisions';
 import type { Hunk } from './core/diff';
-import { CODEX } from './core/settings';
+import { CODEX, type HookTarget } from './core/settings';
 import { isInside, pathKey } from './core/store';
 import { removeOldWorkspaces } from './core/workspace';
 import { EditorView, type HunkAction } from './editorView';
@@ -30,6 +31,10 @@ class App implements vscode.Disposable {
     () => this.editorView.isHidden,
     (view) => this.shownAs(view),
   );
+  private readonly codexPermission = new CodexPermission(
+    () => [...this.projects.values()].map((project) => this.hookTarget(project.dir)),
+    this.log,
+  );
   private readonly baseChanged = new vscode.EventEmitter<vscode.Uri>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private readonly hookScript: string;
@@ -51,6 +56,7 @@ class App implements vscode.Disposable {
       this.log,
       this.editorView,
       this.list,
+      this.codexPermission,
       this.baseChanged,
       vscode.workspace.registerTextDocumentContentProvider(BASE_SCHEME, {
         onDidChange: this.baseChanged.event,
@@ -140,6 +146,7 @@ class App implements vscode.Disposable {
   private async upgradeHooks(dir: string) {
     try {
       await this.connect(dir);
+      void this.codexPermission.check(this.hookTarget(dir));
     } catch (error) {
       this.log.error(`Cannot update the hooks of ${dir}: ${error}`);
       void vscode.window.showWarningMessage(`Inline Review: ${error instanceof Error ? error.message : error}`);
@@ -156,13 +163,13 @@ class App implements vscode.Disposable {
       );
       if (answer !== 'Add Anyway') return false;
     }
-    const storeDir = this.storeDir(dir);
-    fs.mkdirSync(storeDir, { recursive: true });
-    const changed = await setup.enable({ script: this.hookScript, storeDir, projectDir: dir });
+    const target = this.hookTarget(dir);
+    fs.mkdirSync(target.storeDir, { recursive: true });
+    const changed = await setup.enable(target);
     if (changed.length > 0) {
       const names = changed.map((agent) => agent.name).join(' and ');
       const trust = changed.includes(CODEX)
-        ? ' Codex ignores the hooks until you allow them: open a Codex chat in this project and choose Review hooks, then Allow all.'
+        ? ' Codex also needs your permission; Inline Review asks for it once Codex trusts this folder.'
         : '';
       void vscode.window.showInformationMessage(
         `Inline Review is connected to ${names} in ${path.basename(dir)}. Start a new chat for it to work.${trust}`,
@@ -170,6 +177,10 @@ class App implements vscode.Disposable {
       );
     }
     return true;
+  }
+
+  private hookTarget(projectDir: string): HookTarget {
+    return { script: this.hookScript, storeDir: this.storeDir(projectDir), projectDir };
   }
 
   private storeDir(dir: string) {
@@ -457,6 +468,7 @@ class App implements vscode.Disposable {
       decideHunk: (view: PendingView, hunk: Hunk, action: HunkAction) => this.decideHunk(view, hunk, action),
       hideChanges: async () => this.setHidden(true),
       showChanges: async () => this.setHidden(false),
+      allowCodexHooks: () => this.codexPermission.allowAll(),
       openSettings: async () => vscode.commands.executeCommand('workbench.action.openSettings', EXTENSION_FILTER),
       openShortcuts: async () =>
         vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', EXTENSION_FILTER),

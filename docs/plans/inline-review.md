@@ -242,7 +242,8 @@ projects/<projectKey>/
   - `PreToolUse` and `PostToolUse` run for shell commands (`Bash`) and edits (`apply_patch`), also after a failed command. The editor panel uses `codex app-server`, which runs them too.
   - Both use `shell-pre` and `shell-post`. One patch can change several files, and the Working Copy finds them all without reading the patch format. So edits of Codex in files the Working Copy skips, such as `.env`, are not shown.
   - Codex runs the command through PowerShell, which would change a project path containing `$`. The command therefore has only the script, the mode and the storage folder; the script reads the project path from `project.json`.
-  - Codex silently skips hooks until the user allows them (`Review hooks`, `Allow all`), and again after the command changes, for example when the project folder is renamed. The extension only tells the user, because this is a protection of Codex.
+  - Codex silently skips hooks until the user allows them, and again after the command changes, for example when the project folder is renamed. Since 0.8.0 the extension asks the user (`Allow Codex Hooks`) and passes the answer to Codex through `codex app-server`, with the same requests as the settings page of Codex. This is a protection of Codex, so nothing is allowed without the click, and only hooks with exactly our command are. Codex shows the hooks only after the user has trusted the folder; that is left to Codex.
+  - Codex compares the path of `hooks.json` with case. Cursor uses `c:\…`, but a chat continued after a window reload uses `C:\…` and would skip the hooks, so the permission is given for both.
   - A project enabled by an older version is connected to Codex when it is opened.
 
 ## Walkthrough
