@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -71,13 +71,27 @@
         "command": "inlineReview.acceptHunk",
         "title": "Accept Change at Cursor",
         "category": "Inline Review",
-        "enablement": "inlineReview.activeIsPending"
+        "enablement": "inlineReview.activeIsPending && !inlineReview.changesHidden"
+      },
+      {
+        "command": "inlineReview.hideChanges",
+        "title": "Hide Changes",
+        "category": "Inline Review",
+        "icon": "$(eye)",
+        "enablement": "!inlineReview.changesHidden"
+      },
+      {
+        "command": "inlineReview.showChanges",
+        "title": "Show Changes",
+        "category": "Inline Review",
+        "icon": "$(eye-closed)",
+        "enablement": "inlineReview.changesHidden"
       },
       {
         "command": "inlineReview.rejectHunk",
         "title": "Reject Change at Cursor",
         "category": "Inline Review",
-        "enablement": "inlineReview.activeIsPending"
+        "enablement": "inlineReview.activeIsPending && !inlineReview.changesHidden"
       },
       {
         "command": "inlineReview.nextHunk",
@@ -140,6 +154,16 @@
           "group": "navigation@3"
         },
         {
+          "command": "inlineReview.hideChanges",
+          "when": "view == inlineReview.pending && inlineReview.enabled && !inlineReview.changesHidden",
+          "group": "navigation@4"
+        },
+        {
+          "command": "inlineReview.showChanges",
+          "when": "view == inlineReview.pending && inlineReview.enabled && inlineReview.changesHidden",
+          "group": "navigation@4"
+        },
+        {
           "command": "inlineReview.enable",
           "when": "view == inlineReview.pending && !inlineReview.enabled"
         },
@@ -168,13 +192,23 @@
       "editor/title": [
         {
           "command": "inlineReview.acceptFile",
-          "when": "inlineReview.activeIsPending && !isInDiffEditor",
+          "when": "inlineReview.activeIsPending && !isInDiffEditor && !inlineReview.changesHidden",
           "group": "navigation@-3"
         },
         {
           "command": "inlineReview.rejectFile",
-          "when": "inlineReview.activeIsPending && !isInDiffEditor",
+          "when": "inlineReview.activeIsPending && !isInDiffEditor && !inlineReview.changesHidden",
           "group": "navigation@-2"
+        },
+        {
+          "command": "inlineReview.hideChanges",
+          "when": "inlineReview.activeIsPending && !isInDiffEditor && !inlineReview.changesHidden",
+          "group": "navigation@-1"
+        },
+        {
+          "command": "inlineReview.showChanges",
+          "when": "inlineReview.activeIsPending && !isInDiffEditor && inlineReview.changesHidden",
+          "group": "navigation@-1"
         }
       ],
       "commandPalette": [
@@ -195,13 +229,23 @@
     "keybindings": [
       {
         "command": "inlineReview.nextHunk",
-        "key": "alt+j",
+        "key": "alt+n",
         "when": "editorTextFocus && inlineReview.activeIsPending"
       },
       {
         "command": "inlineReview.previousHunk",
-        "key": "alt+k",
+        "key": "alt+b",
         "when": "editorTextFocus && inlineReview.activeIsPending"
+      },
+      {
+        "command": "inlineReview.hideChanges",
+        "key": "alt+m",
+        "when": "editorTextFocus && inlineReview.activeIsPending && !inlineReview.changesHidden"
+      },
+      {
+        "command": "inlineReview.showChanges",
+        "key": "alt+m",
+        "when": "editorTextFocus && inlineReview.activeIsPending && inlineReview.changesHidden"
       }
     ]
   },

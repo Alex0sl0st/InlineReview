@@ -11,7 +11,10 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
   private readonly tree: vscode.TreeView<PendingView>;
   private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
 
-  constructor(private readonly views: () => PendingView[]) {
+  constructor(
+    private readonly views: () => PendingView[],
+    private readonly isHidden: () => boolean,
+  ) {
     this.tree = vscode.window.createTreeView('inlineReview.pending', { treeDataProvider: this });
     this.status.command = 'inlineReview.pending.focus';
     this.status.tooltip = 'Inline Review: files waiting for your decision';
@@ -21,7 +24,7 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
     const count = this.views().length;
     this.changed.fire();
     this.tree.badge = count > 0 ? { value: count, tooltip: `${count} pending` } : undefined;
-    this.status.text = `$(diff) ${count} to review`;
+    this.status.text = this.isHidden() ? `$(eye-closed) ${count} to review (hidden)` : `$(diff) ${count} to review`;
     if (count > 0) this.status.show();
     else this.status.hide();
   }

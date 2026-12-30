@@ -20,7 +20,10 @@ class App implements vscode.Disposable {
     (view, hunk, action) => void this.decideHunk(view, hunk, action),
     this.log,
   );
-  private readonly list = new PendingList(() => this.views);
+  private readonly list = new PendingList(
+    () => this.views,
+    () => this.editorView.isHidden,
+  );
   private readonly baseChanged = new vscode.EventEmitter<vscode.Uri>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private readonly hookScript: string;
@@ -122,7 +125,8 @@ class App implements vscode.Disposable {
     set('enabled', this.projects.size > 0);
     set('hasPending', this.views.length > 0);
     set('activeIsPending', active?.scheme === 'file' && this.viewOf(active) !== undefined);
-    set('canRevert', [...this.projects.values()].some((project) => project.reviewer.canRevert));
+    set('changesHidden', this.editorView.isHidden);
+    set('canRevert',[...this.projects.values()].some((project) => project.reviewer.canRevert));
   }
 
   private async pickFolder(enabled: boolean): Promise<string | undefined> {
@@ -248,6 +252,7 @@ class App implements vscode.Disposable {
   private async showReverted(reverted: RevertResult['reverted']) {
     const [first] = reverted;
     if (!first) return;
+    if (this.editorView.isHidden) this.setHidden(false);
     const name = path.basename(first.path);
     const message =
       reverted.length === 1
@@ -276,6 +281,12 @@ class App implements vscode.Disposable {
     void vscode.window.showWarningMessage(`Some files were left as they are. ${lines.slice(0, 3).join(' ')}`);
   }
 
+  private setHidden(hidden: boolean) {
+    this.editorView.setHidden(hidden);
+    this.list.update();
+    this.updateContext();
+  }
+
   // Moving around
 
   private activeView() {
@@ -295,6 +306,7 @@ class App implements vscode.Disposable {
   }
 
   private async decideAtCursor(action: HunkAction) {
+    if (this.editorView.isHidden) return; // Never decide on something the user cannot see.
     const found = this.hunkAtCursor();
     if (!found) return;
     if (found.hunk) await this.decideHunk(found.view, found.hunk, action);
@@ -360,6 +372,8 @@ class App implements vscode.Disposable {
       acceptHunk: () => this.decideAtCursor('accept'),
       rejectHunk: () => this.decideAtCursor('reject'),
       decideHunk: (view: PendingView, hunk: Hunk, action: HunkAction) => this.decideHunk(view, hunk, action),
+      hideChanges: async () => this.setHidden(true),
+      showChanges: async () => this.setHidden(false),
       nextHunk: () => this.step(1),
       previousHunk: () => this.step(-1),
     };

@@ -1,6 +1,6 @@
 # Architecture
 
-> Synced with commit `4971c69`, 2026-12-30. Update with `/project-map`.
+> Synced with commit `32059a4` plus the uncommitted Hide Changes work (version 0.2.0), 2026-12-30. Update with `/project-map`.
 
 ## Overview
 
@@ -43,10 +43,12 @@ Claude Code runs it before (`pre`) and after (`post`) each Edit or Write. `pre` 
 ### Interface (`src/extension.ts`, `src/editorView.ts`, `src/insetHtml.ts`, `src/pendingList.ts`, `src/editorFiles.ts`)
 
 - **App** (`extension.ts`) connects everything: commands, projects, confirmations and moving between changes. After every command it refreshes the projects, so views never depend on file events alone.
+  - After a revert it opens the file at the change that came back and shows a message. Repeated revert clicks within one second are ignored, so a double click cannot revert two decisions.
 - **Editor view** draws green lines as decorations and removed lines as insets: small web views placed between editor lines, which also hold the buttons.
   - Insets need the proposed API `editorInsets`, since no public API was found that draws lines missing from the file. The user must allow the extension in `~/.cursor/argv.json` and fully restart Cursor. A Cursor update may break this, so there is a fallback with CodeLens buttons, hover text and a diff tab.
   - Each inset is a full web view, so only hunks near the visible lines get one.
   - Nothing is drawn while the open document differs from the compared text. This happens briefly after a change on disk; the document's change event triggers the next drawing.
+  - Hide Changes turns off all drawing in the window and decides nothing. The list and counter keep working. Accept and Reject at the cursor do nothing while hidden, so the user never decides on something they cannot see, and a revert turns drawing back on. The state lives in memory only: a window reload always starts with changes shown.
 - **Editor files** implements `Files`. A document with unsaved changes is edited in the editor and left unsaved. Otherwise the file is written straight to disk, because saving through the editor could run a formatter and create new changes. Rejected new files go to the Recycle Bin.
 
 ### Tests (`test`)

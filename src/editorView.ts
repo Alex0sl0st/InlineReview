@@ -31,6 +31,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
   });
   private readonly insets = new Map<vscode.TextEditor, Map<string, Inset>>();
   private insetsWork = true;
+  private hidden = false;
   private readonly lensesChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeCodeLenses = this.lensesChanged.event;
   private readonly subscriptions: vscode.Disposable[];
@@ -51,6 +52,16 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
     ];
   }
 
+  get isHidden() {
+    return this.hidden;
+  }
+
+  /** Hides or shows all drawing in this window. Nothing is decided and no file changes. */
+  setHidden(hidden: boolean) {
+    this.hidden = hidden;
+    this.renderAll();
+  }
+
   renderAll() {
     const visible = new Set(vscode.window.visibleTextEditors);
     for (const editor of this.insets.keys()) {
@@ -61,7 +72,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
   }
 
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
-    if (this.insetsWork) return [];
+    if (this.insetsWork || this.hidden) return [];
     const view = this.viewOf(document);
     if (!view || !this.isCurrent(document, view)) return [];
     return view.hunks.flatMap((hunk) => {
@@ -86,7 +97,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
 
   private render(editor: vscode.TextEditor) {
     const view = editor.document.uri.scheme === 'file' ? this.viewOf(editor.document) : undefined;
-    if (!view) {
+    if (!view || this.hidden) {
       if (!this.insets.has(editor)) return;
       editor.setDecorations(this.added, []);
       editor.setDecorations(this.removedHint, []);
