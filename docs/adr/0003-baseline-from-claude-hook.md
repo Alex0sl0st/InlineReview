@@ -1,16 +1,16 @@
-# Baseline з hook Claude Code, лише в увімкнених проєктах
+# Baseline from a Claude Code hook, only in enabled projects
 
-Hook Claude Code зберігає копію файлу безпосередньо перед правкою, а розширення порівнює з нею поточний файл і видаляє копію, коли всі зміни у файлі вирішено. Hook підключається в `.claude/settings.local.json` окремого проєкту, а не глобально, щоб не впливати на Claude там, де перегляд не ввімкнено.
+A Claude Code hook saves a copy of the file right before an edit. The extension compares the current file with it and deletes the copy once all changes in the file are decided. The hook is connected in the `.claude/settings.local.json` of a single project, not globally, so that Claude is not affected where review is not enabled.
 
 ## Considered Options
 
-- **Порівняння з git HEAD**: відхилено, бо погоджене підсвічувалося б до коміту.
-- **Копія всіх файлів проєкту та стеження за диском**: бачить зміни будь-яких програм, але потребує постійних копій, лімітів, очистки й правил для git. Відхилено як надмірно складне.
-- **Спрямовувати правки Claude в копію**: відхилено, бо Claude читав би й тестував старий код.
-- **Глобальний hook у `~/.claude/settings.json`**: відхилено, бо запускався б в усіх проєктах.
+- **Compare with git HEAD**: rejected, because accepted changes would stay highlighted until a commit.
+- **Copy all project files and watch the disk**: sees changes by any program, but needs constant copies, limits, cleanup and rules for git. Rejected as too complex.
+- **Redirect Claude's edits into a copy**: rejected, because Claude would read and test the old code.
+- **A global hook in `~/.claude/settings.json`**: rejected, because it would run in all projects.
 
 ## Consequences
 
-- Зміни та видалення файлів через термінал цей спосіб не бачить. Для них є ADR 0004.
-- Якщо розширення не працює, hook нічого не зберігає.
-- Збій hook не повинен блокувати правку Claude.
+- This way does not see files changed or deleted through the terminal. ADR 0004 covers them.
+- If the extension is not running, the hook saves nothing.
+- A failure of the hook must not block Claude's edit.

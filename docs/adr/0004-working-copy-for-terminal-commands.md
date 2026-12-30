@@ -1,20 +1,20 @@
-# Робоча копія для змін через термінал
+# Working copy for changes made through the terminal
 
-Команда термінала не повідомляє наперед, які файли змінить, тому зробити копію одного файлу перед нею неможливо. Для таких команд розширення тримає поза проєктом **Working Copy**: hook звіряє з нею розмір і час зміни файлів до команди та після неї, а стару версію змінених файлів передає на перегляд. Для інструментів редагування лишається копія одного файлу з ADR 0003: вона точніша й не залежить від обходу проєкту. Обидва способи пишуть в один список, де кожен файл має один, найраніший **Baseline**.
+A terminal command does not say in advance which files it will change, so a single file cannot be copied before it. For such commands the extension keeps a **Working Copy** outside the project: the hook compares the size and modification time of the files with it before and after the command, and passes the old version of the changed files on for review. Edit tools keep the copy of a single file from ADR 0003: it is more precise and does not depend on walking through the project. Both ways write to one list, in which each file has a single, earliest **Baseline**.
 
-Це частково змінює ADR 0003, де копію всього проєкту відхилено: тепер вона потрібна лише для команд термінала, а за диском ніхто постійно не стежить.
+This partly changes ADR 0003, where a copy of the whole project was rejected: it is now needed only for terminal commands, and nothing watches the disk all the time.
 
 ## Considered Options
 
-- **Порівняння через git**: відхилено, бо не бачить проєктів без git і файлів із `.gitignore`.
-- **Лише робоча копія, без копії перед Edit**: відхилено, бо не бачила б файлів, які пропускає (`.env`, `node_modules`), і гірше відділяла б правки Claude від правок користувача.
-- **`bashEditDiff` у Claude Code**: відхилено, бо це beta з обмеженням на кількість файлів, без файлів із `.gitignore`.
-- **Правило для Claude не змінювати файли через термінал**: відхилено користувачем, до того ж його виконання не гарантоване.
+- **Compare through git**: rejected, because it does not see projects without git or files in `.gitignore`.
+- **Only the working copy, without a copy before Edit**: rejected, because it would not see the files it skips (`.env`, `node_modules`) and would separate Claude's edits from the user's less well.
+- **`bashEditDiff` in Claude Code**: rejected, because it is a beta with a limit on the number of files and without files in `.gitignore`.
+- **A rule telling Claude not to change files through the terminal**: rejected by the user; besides, nothing guarantees that it would be followed.
 
 ## Consequences
 
-- Текстові файли проєкту дублюються на диску. Копія зникає після Disable або якщо проєкт не відкривали 30 днів.
-- Файли з паролями та ключами в копію не потрапляють, тому їхні зміни через термінал не видно.
-- Файл, який користувач зберіг під час роботи команди, вважається зміненим Claude.
-- Зміни фонової команди після її запуску не видно.
-- Перехід git на інший коміт (зміна гілки, pull) не показується, а втрачені при цьому незакомічені правки показуються.
+- The text files of the project are duplicated on disk. The copy is removed by Disable, or when the project has not been opened for 30 days.
+- Files with passwords and keys are not copied, so changes to them through the terminal are not visible.
+- A file the user saved while a command was running counts as changed by Claude.
+- What a background command changes after it has started is not visible.
+- Git moving to another commit (switching branches, pull) is not shown, but uncommitted edits lost in the process are.

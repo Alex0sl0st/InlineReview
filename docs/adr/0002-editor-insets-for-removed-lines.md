@@ -1,14 +1,14 @@
-# Експериментальний editorInsets для видалених рядків
+# Experimental editorInsets for removed lines
 
-Видалені рядки показуються у звичайному файлі через proposed API `editorInsets`, бо в публічному API не знайдено способу намалювати окремі рядки, яких немає у файлі. Рішення залежить від прототипу: наявність API у збірці Cursor 3.36.17 підтверджена, його робота ще ні.
+Removed lines are shown in the normal file through the proposed API `editorInsets`, because no way was found in the public API to draw separate lines that are not in the file. The decision depends on a prototype: the API is confirmed to be present in the Cursor 3.36.17 build, but not yet that it works.
 
 ## Considered Options
 
-- **Тимчасово вставляти видалені рядки у файл**: відхилено, бо автозбереження може записати їх на диск.
-- **Окрема вкладка diff**: відхилено як основний варіант, бо мета саме у перегляді всередині звичайного файлу.
+- **Temporarily insert the removed lines into the file**: rejected, because auto save could write them to disk.
+- **A separate diff tab**: rejected as the main option, because the goal is to review inside the normal file.
 
 ## Consequences
 
-- Потрібен дозвіл `enable-proposed-api` в `argv.json`; оновлення Cursor може зламати показ.
-- Публікація в Marketplace з цим API неможлива.
-- Запасний варіант: видалений код у підказці при наведенні та в окремому diff.
+- `enable-proposed-api` has to be allowed in `argv.json`; a Cursor update may break the display.
+- Publishing in the Marketplace is not possible with this API.
+- Fallback: the removed code in a hover and in a separate diff.

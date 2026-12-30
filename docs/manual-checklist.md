@@ -1,71 +1,71 @@
-# Ручна перевірка в Cursor
+# Manual checks in Cursor
 
-Перед початком: встановити `inline-review.vsix`, виконати `Developer: Reload Window`, відкрити тестовий проєкт.
+Before you start: install `inline-review.vsix`, run `Developer: Reload Window`, open a test project.
 
-## Основне
+## Basics
 
-1. `Inline Review: Enable`. З'являється повідомлення, а в проєкті файл `.claude/settings.local.json`.
-2. Попросити Claude змінити два місця у файлі та створити новий файл. Обидва файли з'являються у списку збоку, лічильник показує 2.
-3. Відкрити змінений файл: додане зелене, видалене червоне, біля кожного блоку Accept і Reject.
-4. Accept першого блоку: підсвітка зникає, код лишається.
-5. Reject другого: повертається старий код, файл зникає зі списку.
-6. Попросити Claude змінити той самий файл ще раз: видно лише нове.
-7. Reject нового файлу: запит на підтвердження, файл у Кошику.
-8. `Inline Review: Revert Last Decision`: файл повертається.
-9. Keep All та Undo All для кількох файлів.
-10. `Inline Review: Disable`: запис зі `settings.local.json` зникає.
+1. `Inline Review: Enable`. A message appears, and the project has the file `.claude/settings.local.json`.
+2. Ask Claude to change two places in a file and to create a new file. Both files appear in the side list, the counter shows 2.
+3. Open the changed file: added lines are green, removed lines red, each block has Accept and Reject.
+4. Accept the first block: the highlighting disappears, the code stays.
+5. Reject the second: the old code comes back, the file leaves the list.
+6. Ask Claude to change the same file again: only the new changes are visible.
+7. Reject the new file: a confirmation, then the file is in the Recycle Bin.
+8. `Inline Review: Revert Last Decision`: the file comes back.
+9. Keep All and Undo All for several files.
+10. `Inline Review: Disable`: the entry disappears from `settings.local.json`.
 
-## Панель файлу
+## File bar
 
-1. Відкрити файл із кількома змінами: над першим рядком `3 changes left`, `Accept All`, `Reject All`. Після одного рішення `1 decided · 2 left`.
-2. Унизу Cursor той самий рахунок з іменем файлу. Натискання веде до наступної зміни.
-3. Зміна в першому рядку: панель файлу стоїть вище за кнопки цієї зміни.
-4. Сховати зміни (`Alt+M`): кольори й кнопки біля рядків зникають, панель лишається. `Reject All` перепитує.
-5. Новий файл: один набір кнопок, у панелі.
+1. Open a file with several changes: above the first line there is `3 changes left`, `Accept All`, `Reject All`. After one decision, `1 decided · 2 left`.
+2. The same count with the file name is at the bottom of Cursor. A click leads to the next change.
+3. A change in the first line: the file bar is above the buttons of that change.
+4. Hide the changes (`Alt+M`): the colors and the buttons next to the lines disappear, the bar stays. `Reject All` asks first.
+5. A new file: a single set of buttons, in the bar.
 
 ## Codex
 
-1. Після `Enable` або оновлення розширення: повідомлення про Codex, у проєкті файл `.codex/hooks.json`, у git його не видно.
-2. Почати новий чат Codex у цьому проєкті (відкрити старий недостатньо) і підтвердити довіру до папки, якщо він запитає. З'являється запит `Allow Codex Hooks`. Після натискання й перезавантаження вікна зміни є і в нових, і в старих чатах. Те саме робить `Allow Codex Hooks` у меню `...`.
-3. Попросити Codex змінити файл, створити другий, видалити третій. Усі три у списку, як і зміни Claude.
-4. Попросити Codex змінити файл командою термінала: зміна теж у списку.
-5. `Disable`: записи зникають і з `.claude/settings.local.json`, і з `.codex/hooks.json`.
+1. After `Enable` or an update of the extension: a message about Codex, the project has the file `.codex/hooks.json`, and git does not show it.
+2. Start a new Codex chat in this project (opening an old one is not enough) and confirm that you trust the folder if it asks. The question `Allow Codex Hooks` appears. After the click and a window reload, changes show up from both new and old chats. `Allow Codex Hooks` in the `...` menu does the same.
+3. Ask Codex to change a file, create a second one and delete a third. All three are in the list, like changes by Claude.
+4. Ask Codex to change a file with a terminal command: the change is in the list too.
+5. `Disable`: the entries disappear from both `.claude/settings.local.json` and `.codex/hooks.json`.
 
-## Налаштування
+## Settings
 
-1. У меню `...` над списком: `Open Settings` і `Open Keyboard Shortcuts` відкривають лише наші налаштування та клавіші.
-2. Змінити `inlineReview.colors.addedLine`: колір у відкритому файлі змінюється одразу, без перезавантаження.
-3. Вписати туди не колір, наприклад `abc`: лишається стандартний, у журналі є попередження.
+1. In the `...` menu above the list, `Open Settings` and `Open Keyboard Shortcuts` open only our settings and keys.
+2. Change `inlineReview.colors.addedLine`: the color in the open file changes at once, without a reload.
+3. Enter something that is not a color, for example `abc`: the default stays, and the log has a warning.
 
-## Коміти
+## Commits
 
-1. Закомітити один із двох файлів у списку: він зникає, внизу кілька секунд видно `Accepted 1 committed file`. Другий лишається.
-2. `Revert Last Decision`: файл знову у списку й більше не зникає сам.
-3. Додати в коміт лише одну з кількох змін файлу: решта чекає рішення.
-4. `git pull` або зміна гілки: список не змінюється.
-5. Закомітити, поки Cursor закритий: після відкриття проєкту зміни прийнято.
-6. Вимкнути `inlineReview.acceptOnCommit`: коміт нічого не приймає.
+1. Commit one of two files in the list: it disappears, and `Accepted 1 committed file` is visible at the bottom for a few seconds. The other one stays.
+2. `Revert Last Decision`: the file is in the list again and no longer disappears by itself.
+3. Add only one of several changes in a file to a commit: the rest waits for a decision.
+4. `git pull` or switching branches: the list does not change.
+5. Commit while Cursor is closed: after the project is opened, the changes are accepted.
+6. Turn off `inlineReview.acceptOnCommit`: a commit accepts nothing.
 
-## Команди термінала
+## Terminal commands
 
-Перед початком: нова сесія Claude, у журналі `Inline Review` є рядок `Working copy ... is ready`.
+Before you start: a new Claude session, and the `Inline Review` log has the line `Working copy ... is ready`.
 
-1. Попросити Claude змінити файл командою Bash (наприклад, `sed`), створити другий і видалити третій. У списку всі три: зміни, `new`, `deleted`.
-2. Натиснути на видалений файл: відкривається його старий вміст, увесь червоний, зверху `Deleted by agent`. Reject повертає файл і відкриває його, також якщо видалено всю папку. Accept закриває вкладку.
-3. Самому змінити й зберегти інший файл, потім попросити Claude виконати будь-яку команду: власна зміна не підсвічується.
-4. Попросити Claude перейти на іншу гілку: у списку нічого нового.
-5. Попросити Claude створити командою 101 файл: запит `Add to Review` або `Keep Without Review`.
+1. Ask Claude to change a file with a Bash command (for example `sed`), create a second one and delete a third. All three are in the list: changes, `new`, `deleted`.
+2. Click the deleted file: its old content opens, all red, with `Deleted by agent` on top. Reject restores the file and opens it, also when the whole folder was deleted. Accept closes the tab.
+3. Change and save another file yourself, then ask Claude to run any command: your own change is not highlighted.
+4. Ask Claude to switch to another branch: nothing new in the list.
+5. Ask Claude to create 101 files with a command: the question `Add to Review` or `Keep Without Review`.
 
-## Окремі випадки
+## Special cases
 
-- Поки агент змінює файли, швидко натискати на різні рядки списку: файли відкриваються на першій зміні, помилки `Actual command not found` немає.
-- Прокручування довгого файлу з багатьма блоками: без помітного блимання.
-- Набір тексту вище блоку: червоні рядки й кнопки лишаються на місці.
-- Видалення останніх рядків файлу: червоне видно в кінці.
-- `Alt+N`, `Alt+B`, `Alt+M`, `Alt+U`, `Alt+I`, також з українською розкладкою.
-- `Alt+U` приймає, а `Alt+I` відхиляє зміну під курсором. Якщо курсор не на зміні, обидві лише переходять до наступної. Коли зміни сховано, не роблять нічого.
-- Око (`Alt+M`): зникають кольори й кнопки біля рядків в усіх файлах, у лічильнику з'являється `hidden`. Повторне натискання все повертає.
-- Поки зміни сховано, Revert Last Decision знову вмикає показ.
-- Перезавантажити вікно з непогодженими змінами: вони повертаються.
-- Скасувати дозвіл на правку в режимі Manual: файл не з'являється у списку.
-- Проєкт без Enable: жодних нових файлів.
+- While an agent is changing files, click quickly on different rows of the list: files open at the first change, without the error `Actual command not found`.
+- Scrolling a long file with many blocks: no noticeable flicker.
+- Typing above a block: the red lines and buttons stay in place.
+- The last lines of a file are deleted: the red lines are visible at the end.
+- `Alt+N`, `Alt+B`, `Alt+M`, `Alt+U`, `Alt+I`, also with the Ukrainian keyboard layout.
+- `Alt+U` accepts and `Alt+I` rejects the change at the cursor. If the cursor is not on a change, both only move to the next one. While changes are hidden, they do nothing.
+- The eye (`Alt+M`): the colors and the buttons next to the lines disappear in all files, and the counter says `hidden`. Pressing it again brings everything back.
+- While changes are hidden, Revert Last Decision shows them again.
+- Reload the window with undecided changes: they come back.
+- Deny an edit in Manual mode: the file does not appear in the list.
+- A project without Enable: no new files.
