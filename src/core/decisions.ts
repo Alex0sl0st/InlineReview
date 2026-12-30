@@ -25,9 +25,15 @@ export interface BatchResult {
   failures: { path: string; message: string }[];
 }
 
-type Step =
-  | { kind: 'accept'; before: Baseline }
-  | { kind: 'reject'; before: Baseline; textBefore: string | null; textAfter: string | null };
+export interface RevertResult extends BatchResult {
+  /** What came back. `line` is where a single hunk was when it was decided; 0 for a whole file. */
+  reverted: { path: string; kind: 'accept' | 'reject'; line: number }[];
+}
+
+type Step = { before: Baseline; line: number } & (
+  | { kind: 'accept' }
+  | { kind: 'reject'; textBefore: string | null; textAfter: string | null }
+);
 
 const HISTORY_LIMIT = 20;
 const STALE = 'The file has changed since this was shown. Check the updated view and try again.';
@@ -78,7 +84,7 @@ export class Reviewer {
         hunk.currentLines.length,
       );
       this.store.put({ ...entry, base: Buffer.from(joinLines(next)), revision: entry.revision + 1 });
-      this.record([{ kind: 'accept', before: entry }]);
+      this.record([{ kind: 'accept', before: entry, line: hunk.currentStart }]);
     });
   }
 
@@ -105,7 +111,9 @@ export class Reviewer {
       await this.files.write(file, next);
       // From here on a late, parallel hook call must not replace the Baseline.
       this.store.put({ ...entry, revision: entry.revision + 1 });
-      this.record([{ kind: 'reject', before: entry, textBefore: view.currentText, textAfter: next }]);
+      this.record([
+        { kind: 'reject', before: entry, line: hunk.currentStart, textBefore: view.currentText, textAfter: next },
+      ]);
     });
   }
 
@@ -134,16 +142,17 @@ export class Reviewer {
     });
   }
 
-  revertLast(): Promise<BatchResult> {
+  revertLast(): Promise<RevertResult> {
     return this.serial(async () => {
       const steps = this.history.at(-1);
-      const result: BatchResult = { done: 0, failures: [] };
+      const result: RevertResult = { done: 0, failures: [], reverted: [] };
       if (!steps) return result;
       const left: Step[] = [];
       for (const step of steps) {
         try {
           await this.revert(step);
           result.done++;
+          result.reverted.push({ path: step.before.path, kind: step.kind, line: step.line });
         } catch (error) {
           left.push(step);
           result.failures.push({ path: step.before.path, message: messageOf(error) });
@@ -170,7 +179,7 @@ export class Reviewer {
 
   private acceptEntry(entry: Baseline): Step {
     this.store.remove(entry.path);
-    return { kind: 'accept', before: entry };
+    return { kind: 'accept', before: entry, line: 0 };
   }
 
   private async rejectEntry(entry: Baseline, view: PendingView): Promise<Step> {
@@ -185,7 +194,7 @@ export class Reviewer {
     // An unsaved document still differs from the disk, so its entry stays until it is saved.
     if (view.dirty) this.store.put({ ...entry, revision: entry.revision + 1 });
     else this.store.remove(entry.path);
-    return { kind: 'reject', before: entry, textBefore: view.currentText, textAfter };
+    return { kind: 'reject', before: entry, line: 0, textBefore: view.currentText, textAfter };
   }
 
   private batch(decide: (entry: Baseline) => Promise<Step | undefined>): Promise<BatchResult> {

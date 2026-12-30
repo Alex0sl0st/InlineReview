@@ -167,6 +167,16 @@ test('revert refuses when the file changed after the reject', async () => {
   expect(disk()).toBe('something newer');
 });
 
+test('revert reports which change came back and where', async () => {
+  edit('a\nb\nc\nd\n', 'A\nb\nc\nD\n');
+  await reviewer.acceptHunk(file, await hunk(1));
+  await reviewer.rejectHunk(file, await hunk(0));
+  expect((await reviewer.revertLast()).reverted).toEqual([{ path: file, kind: 'reject', line: 0 }]);
+  expect((await reviewer.revertLast()).reverted).toEqual([{ path: file, kind: 'accept', line: 3 }]);
+  expect((await view()).hunks).toHaveLength(2);
+  expect((await reviewer.revertLast()).reverted).toEqual([]);
+});
+
 test('only the last 20 decisions can be reverted', async () => {
   for (let i = 0; i < 25; i++) {
     edit('a', 'A');

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { BatchResult, PendingView } from './core/decisions';
+import type { BatchResult, PendingView, RevertResult } from './core/decisions';
 import type { Hunk } from './core/diff';
 import { isInside, pathKey } from './core/store';
 import { EditorView, type HunkAction } from './editorView';
@@ -10,6 +10,7 @@ import { Project } from './project';
 import * as setup from './setup';
 
 const BASE_SCHEME = 'inline-review-baseline';
+const REVERT_PAUSE_MS = 1000;
 
 class App implements vscode.Disposable {
   private readonly projects = new Map<string, Project>();
@@ -23,6 +24,8 @@ class App implements vscode.Disposable {
   private readonly baseChanged = new vscode.EventEmitter<vscode.Uri>();
   private readonly subscriptions: vscode.Disposable[] = [];
   private readonly hookScript: string;
+  private reverting = false;
+  private lastRevertAt = 0;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.hookScript = path.join(context.globalStorageUri.fsPath, 'hook', 'hook.js');
@@ -227,7 +230,36 @@ class App implements vscode.Disposable {
       void vscode.window.showInformationMessage('There is no decision to revert.');
       return;
     }
-    this.report(await project.reviewer.revertLast());
+    // A double click must not silently revert a second decision.
+    if (this.reverting || Date.now() - this.lastRevertAt < REVERT_PAUSE_MS) return;
+    this.reverting = true;
+    try {
+      const result = await project.reviewer.revertLast();
+      this.report(result);
+      await project.refresh();
+      await this.showReverted(result.reverted);
+    } finally {
+      this.reverting = false;
+      this.lastRevertAt = Date.now();
+    }
+  }
+
+  /** Opens the place where the change came back, so it cannot go unnoticed. */
+  private async showReverted(reverted: RevertResult['reverted']) {
+    const [first] = reverted;
+    if (!first) return;
+    const name = path.basename(first.path);
+    const message =
+      reverted.length === 1
+        ? `Reverted ${first.kind === 'accept' ? 'Accept' : 'Reject'} in ${name}.`
+        : `Reverted the last decision in ${reverted.length} files.`;
+    void vscode.window.showInformationMessage(`${message} Waiting for your decision again.`);
+
+    const view = this.viewOf(vscode.Uri.file(first.path));
+    if (!view || view.status === 'missing') return;
+    const distance = (hunk: Hunk) => Math.abs(hunk.currentStart - first.line);
+    const nearest = view.hunks.reduce((best, hunk, i, all) => (distance(hunk) < distance(all[best]!) ? i : best), 0);
+    await this.openFile(view, nearest);
   }
 
   /** With several projects open, prefers the one of the active file. */
