@@ -2,31 +2,34 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
-import { type HookTarget, addHook, hasHook, isUpToDate, removeHook } from './core/settings';
+import { AGENTS, type Agent, type HookTarget, addHook, hasHook, isUpToDate, removeHook } from './core/settings';
 import { removeWorkspace } from './core/workspace';
 
 const run = promisify(execFile);
-const RELATIVE = '.claude/settings.local.json';
 
-export function settingsPath(projectDir: string) {
-  return path.join(projectDir, '.claude', 'settings.local.json');
+export function settingsPath(agent: Agent, projectDir: string) {
+  return path.join(projectDir, agent.file);
 }
 
-function readSettings(projectDir: string): string | undefined {
+function readSettings(agent: Agent, projectDir: string): string | undefined {
   try {
-    return fs.readFileSync(settingsPath(projectDir), 'utf8');
+    return fs.readFileSync(settingsPath(agent, projectDir), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
 }
 
-export function isEnabled(projectDir: string): boolean {
+function isConnected(agent: Agent, projectDir: string): boolean {
   try {
-    return hasHook(readSettings(projectDir));
+    return hasHook(agent, readSettings(agent, projectDir));
   } catch {
     return false;
   }
+}
+
+export function isEnabled(projectDir: string): boolean {
+  return AGENTS.some((agent) => isConnected(agent, projectDir));
 }
 
 export async function checkNode() {
@@ -37,17 +40,19 @@ export async function checkNode() {
   }
 }
 
-export async function isTrackedByGit(projectDir: string): Promise<boolean> {
+/** Files we are about to add hooks to for the first time, although the project shares them through git. */
+export async function sharedFiles(projectDir: string): Promise<string[]> {
+  const files = AGENTS.filter((agent) => !isConnected(agent, projectDir)).map((agent) => agent.file);
+  if (files.length === 0) return []; // Without names git would list the whole project.
   try {
-    await run('git', ['ls-files', '--error-unmatch', RELATIVE], { cwd: projectDir });
-    return true;
+    return (await run('git', ['ls-files', '-z', '--', ...files], { cwd: projectDir })).stdout.split('\0').filter(Boolean);
   } catch {
-    return false;
+    return []; // Not a git repository, or git is not installed.
   }
 }
 
 /** Uses the repository's private exclude file, so nothing in the project itself changes. */
-async function keepOutOfGit(projectDir: string) {
+async function keepOutOfGit(projectDir: string, relative: string) {
   const git = async (...args: string[]) => (await run('git', args, { cwd: projectDir })).stdout.trim();
   let prefix: string;
   try {
@@ -56,47 +61,55 @@ async function keepOutOfGit(projectDir: string) {
     return; // Not a git repository, or git is not installed.
   }
   try {
-    await git('check-ignore', '-q', RELATIVE);
+    await git('check-ignore', '-q', relative);
     return; // Already ignored.
   } catch {
     const exclude = path.resolve(projectDir, await git('rev-parse', '--git-path', 'info/exclude'));
     fs.mkdirSync(path.dirname(exclude), { recursive: true });
     const text = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
     const gap = text === '' || text.endsWith('\n') ? '' : '\n';
-    fs.appendFileSync(exclude, `${gap}/${prefix}${RELATIVE}\n`);
+    fs.appendFileSync(exclude, `${gap}/${prefix}${relative}\n`);
   }
 }
 
-function backUp(text: string | undefined, storeDir: string) {
-  if (text !== undefined) fs.writeFileSync(path.join(storeDir, 'settings.local.json.bak'), text);
+function backUp(agent: Agent, text: string | undefined, storeDir: string) {
+  if (text !== undefined) fs.writeFileSync(path.join(storeDir, `${path.basename(agent.file)}.bak`), text);
 }
 
-function writeHook(target: HookTarget) {
-  const before = readSettings(target.projectDir);
-  const after = addHook(before, target);
-  backUp(before, target.storeDir);
-  const file = settingsPath(target.projectDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, after);
-}
-
-export async function enable(target: HookTarget) {
-  writeHook(target);
-  await keepOutOfGit(target.projectDir);
-}
-
-/** Replaces the hooks an older version of the extension added. Returns whether anything changed. */
-export function upgrade(target: HookTarget): boolean {
-  if (isUpToDate(readSettings(target.projectDir), target)) return false;
-  writeHook(target);
-  return true;
+/** Connects all agents, also replacing hooks of an older version. Returns the agents whose hooks have changed. */
+export async function enable(target: HookTarget): Promise<Agent[]> {
+  // Everything is prepared first, so a broken file of one agent leaves the others untouched too.
+  const changes = AGENTS.flatMap((agent) => {
+    const before = readSettings(agent, target.projectDir);
+    return isUpToDate(agent, before, target) ? [] : [{ agent, before, after: addHook(agent, before, target) }];
+  });
+  for (const { agent, before, after } of changes) {
+    backUp(agent, before, target.storeDir);
+    const file = settingsPath(agent, target.projectDir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, after);
+    await keepOutOfGit(target.projectDir, agent.file);
+  }
+  return changes.map(({ agent }) => agent);
 }
 
 export function disable(projectDir: string, storeDir: string) {
-  const before = readSettings(projectDir);
-  const after = removeHook(before);
-  backUp(before, storeDir);
-  if (after !== undefined) fs.writeFileSync(settingsPath(projectDir), after);
-  else fs.rmSync(settingsPath(projectDir), { force: true });
+  const changes = AGENTS.filter((agent) => isConnected(agent, projectDir)).map((agent) => {
+    const before = readSettings(agent, projectDir);
+    return { agent, before, after: removeHook(agent, before) };
+  });
+  for (const { agent, before, after } of changes) {
+    backUp(agent, before, storeDir);
+    const file = settingsPath(agent, projectDir);
+    if (after !== undefined) fs.writeFileSync(file, after);
+    else {
+      fs.rmSync(file, { force: true });
+      try {
+        fs.rmdirSync(path.dirname(file)); // Only succeeds when nothing else is in the folder.
+      } catch {
+        // The agent keeps other things there.
+      }
+    }
+  }
   removeWorkspace(storeDir);
 }

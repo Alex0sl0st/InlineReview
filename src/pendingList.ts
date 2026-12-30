@@ -17,6 +17,7 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
   constructor(
     private readonly views: () => PendingView[],
     private readonly isHidden: () => boolean,
+    private readonly shownAs: (view: PendingView) => vscode.Uri,
   ) {
     this.tree = vscode.window.createTreeView('inlineReview.pending', { treeDataProvider: this });
     this.status.command = 'inlineReview.pending.focus';
@@ -53,6 +54,8 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
     const item = new vscode.TreeItem(uri, vscode.TreeItemCollapsibleState.None);
     const folder = path.dirname(vscode.workspace.asRelativePath(uri));
     const hunks = view.hunks.length;
+    // Identifies the row across refreshes. Without it, files with the same name could be mixed up.
+    item.id = view.path;
     item.label = path.basename(view.path);
     item.description = [
       view.status === 'modified' ? `${hunks} ${hunks === 1 ? 'change' : 'changes'}` : NOTES[view.status],
@@ -61,7 +64,11 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
       .filter(Boolean)
       .join(' · ');
     item.contextValue = view.status;
-    item.command = { command: 'inlineReview.openFile', title: 'Open', arguments: [view] };
+    // Not a command of our own: Cursor forgets its arguments on every refresh, and a click at that moment fails.
+    const line = view.hunks[0]?.currentStart;
+    const selection = line === undefined || view.status === 'missing' ? undefined : new vscode.Range(line, 0, line, 0);
+    const options: vscode.TextDocumentShowOptions = { preserveFocus: false, selection };
+    item.command = { command: 'vscode.open', title: 'Open', arguments: [this.shownAs(view), options] };
     return item;
   }
 

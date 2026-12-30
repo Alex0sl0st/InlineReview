@@ -1,5 +1,5 @@
-// Claude Code runs this before and after each Edit, Write or terminal command.
-// For Claude it must never fail: it prints nothing and exits with 0.
+// Claude Code and Codex run this before and after each edit or terminal command.
+// For them it must never fail: it prints nothing and exits with 0.
 // The extension itself runs the "sync" mode when a project is opened; only there errors are reported.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -13,12 +13,14 @@ interface HookInput {
   tool_input?: { file_path?: string };
 }
 
-function run(mode: string, storeDir: string, projectDir: string) {
+function run(mode: string, storeDir: string, givenProject: string | undefined) {
   if (mode === 'sync') {
+    const projectDir = givenProject ?? savedProject(storeDir);
     new Workspace(new Store(storeDir), projectDir).sync();
     return;
   }
   if (!isExtensionRunning(storeDir)) return;
+  const projectDir = givenProject ?? savedProject(storeDir);
   const input = JSON.parse(fs.readFileSync(0, 'utf8')) as HookInput;
   const id = input.tool_use_id;
   if (!id) return;
@@ -39,7 +41,12 @@ function runEdit(mode: string, id: string, file: string | undefined, storeDir: s
   if (base !== undefined) store.saveCandidate(id, file, base);
 }
 
-const [mode = '', storeDir = '', projectDir = ''] = process.argv.slice(2);
+/** Codex hooks do not name the project; the extension has saved it. */
+function savedProject(storeDir: string): string {
+  return JSON.parse(fs.readFileSync(path.join(storeDir, 'project.json'), 'utf8')).path;
+}
+
+const [mode = '', storeDir = '', projectDir] = process.argv.slice(2);
 process.exitCode = 0;
 try {
   run(mode, storeDir, projectDir);

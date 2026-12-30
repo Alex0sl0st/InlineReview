@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { BatchResult, PendingView, RevertResult } from './core/decisions';
 import type { Hunk } from './core/diff';
+import { CODEX } from './core/settings';
 import { isInside, pathKey } from './core/store';
 import { removeOldWorkspaces } from './core/workspace';
 import { EditorView, type HunkAction } from './editorView';
@@ -27,6 +28,7 @@ class App implements vscode.Disposable {
   private readonly list = new PendingList(
     () => this.views,
     () => this.editorView.isHidden,
+    (view) => this.shownAs(view),
   );
   private readonly baseChanged = new vscode.EventEmitter<vscode.Uri>();
   private readonly subscriptions: vscode.Disposable[] = [];
@@ -100,6 +102,11 @@ class App implements vscode.Disposable {
     return (uri.scheme === BASE_SCHEME) === (view?.status === 'missing') ? view : undefined;
   }
 
+  private shownAs(view: PendingView) {
+    const uri = vscode.Uri.file(view.path);
+    return view.status === 'missing' ? uri.with({ scheme: BASE_SCHEME }) : uri;
+  }
+
   private projectOf(file: string) {
     return [...this.projects.values()]
       .filter((project) => project.views.has(pathKey(file)) || isInside(project.dir, file))
@@ -121,7 +128,7 @@ class App implements vscode.Disposable {
     for (const dir of enabled) {
       const key = pathKey(dir);
       if (this.projects.has(key)) continue;
-      this.upgradeHooks(dir);
+      void this.upgradeHooks(dir);
       const project = new Project(dir, this.storeDir(dir), this.hookScript, this.log);
       project.onDidChange(() => this.show());
       this.projects.set(key, project);
@@ -129,17 +136,40 @@ class App implements vscode.Disposable {
     this.show();
   }
 
-  private upgradeHooks(dir: string) {
+  /** Connects agents that an older version did not know, and corrects paths after the project was moved. */
+  private async upgradeHooks(dir: string) {
     try {
-      const storeDir = this.storeDir(dir);
-      fs.mkdirSync(storeDir, { recursive: true });
-      if (!setup.upgrade({ script: this.hookScript, storeDir, projectDir: dir })) return;
-      void vscode.window.showInformationMessage(
-        'Inline Review now also shows changes made by terminal commands. Start a new Claude session to use it.',
-      );
+      await this.connect(dir);
     } catch (error) {
       this.log.error(`Cannot update the hooks of ${dir}: ${error}`);
+      void vscode.window.showWarningMessage(`Inline Review: ${error instanceof Error ? error.message : error}`);
     }
+  }
+
+  /** Returns false when the user does not want it. */
+  private async connect(dir: string): Promise<boolean> {
+    const shared = await setup.sharedFiles(dir);
+    if (shared.length > 0) {
+      const answer = await vscode.window.showWarningMessage(
+        `Inline Review has to add hooks to ${shared.join(' and ')}. Git tracks it, so the change will show up in git.`,
+        'Add Anyway',
+      );
+      if (answer !== 'Add Anyway') return false;
+    }
+    const storeDir = this.storeDir(dir);
+    fs.mkdirSync(storeDir, { recursive: true });
+    const changed = await setup.enable({ script: this.hookScript, storeDir, projectDir: dir });
+    if (changed.length > 0) {
+      const names = changed.map((agent) => agent.name).join(' and ');
+      const trust = changed.includes(CODEX)
+        ? ' Codex ignores the hooks until you allow them: open a Codex chat in this project and choose Review hooks, then Allow all.'
+        : '';
+      void vscode.window.showInformationMessage(
+        `Inline Review is connected to ${names} in ${path.basename(dir)}. Start a new chat for it to work.${trust}`,
+        'OK',
+      );
+    }
+    return true;
   }
 
   private storeDir(dir: string) {
@@ -183,21 +213,7 @@ class App implements vscode.Disposable {
     const dir = await this.pickFolder(false);
     if (!dir) return;
     await setup.checkNode();
-    if (await setup.isTrackedByGit(dir)) {
-      const answer = await vscode.window.showWarningMessage(
-        'Git tracks .claude/settings.local.json in this project, so the change will show up in git.',
-        { modal: true },
-        'Enable Anyway',
-      );
-      if (answer !== 'Enable Anyway') return;
-    }
-    const storeDir = this.storeDir(dir);
-    fs.mkdirSync(storeDir, { recursive: true });
-    await setup.enable({ script: this.hookScript, storeDir, projectDir: dir });
-    this.syncProjects();
-    void vscode.window.showInformationMessage(
-      'Inline Review is on for this project. If Claude edits do not appear, start a new Claude session.',
-    );
+    if (await this.connect(dir)) this.syncProjects();
   }
 
   private async disable() {
@@ -386,13 +402,8 @@ class App implements vscode.Disposable {
   }
 
   private async openFile(view: PendingView, hunkIndex = 0) {
-    if (view.status === 'missing') {
-      // The file is gone, so show what was in it.
-      await vscode.window.showTextDocument(vscode.Uri.file(view.path).with({ scheme: BASE_SCHEME }));
-      return;
-    }
-    const editor = await vscode.window.showTextDocument(vscode.Uri.file(view.path));
-    const hunk = view.hunks.at(hunkIndex);
+    const editor = await vscode.window.showTextDocument(this.shownAs(view));
+    const hunk = view.status === 'missing' ? undefined : view.hunks.at(hunkIndex);
     if (hunk) this.reveal(editor, hunk);
   }
 
@@ -426,9 +437,11 @@ class App implements vscode.Disposable {
 
   private registerCommands() {
     /** Commands come from the list (a view), the editor title (a URI) or the Command Palette (nothing). */
-    const target = (argument?: PendingView | vscode.Uri) => {
+    const target = (args: (PendingView | vscode.Uri | undefined)[]) => {
+      const [argument] = args;
       if (argument instanceof vscode.Uri) return this.viewOf(argument);
-      return argument ?? this.activeView()?.view;
+      // A button on a row that has just gone gives undefined. It must not decide on the active file instead.
+      return args.length > 0 ? argument : this.activeView()?.view;
     };
     const commands: Record<string, (...args: any[]) => Promise<unknown>> = {
       enable: () => this.enable(),
@@ -436,10 +449,9 @@ class App implements vscode.Disposable {
       keepAll: () => this.keepAll(),
       undoAll: () => this.undoAll(),
       revertLast: () => this.revertLast(),
-      acceptFile: (argument) => this.decideFile(target(argument), 'accept'),
-      rejectFile: (argument) => this.decideFile(target(argument), 'reject'),
-      openDiff: (argument) => this.openDiff(target(argument)),
-      openFile: (view: PendingView) => this.openFile(view),
+      acceptFile: (...args) => this.decideFile(target(args), 'accept'),
+      rejectFile: (...args) => this.decideFile(target(args), 'reject'),
+      openDiff: (...args) => this.openDiff(target(args)),
       acceptHunk: () => this.decideAtCursor('accept'),
       rejectHunk: () => this.decideAtCursor('reject'),
       decideHunk: (view: PendingView, hunk: Hunk, action: HunkAction) => this.decideHunk(view, hunk, action),

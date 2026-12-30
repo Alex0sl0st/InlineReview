@@ -1,9 +1,9 @@
 {
   "name": "inline-review",
   "displayName": "Inline Review",
-  "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
+  "description": "Review edits by Claude Code and Codex inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.6.1",
+  "version": "0.7.1",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -202,7 +202,7 @@
     "viewsWelcome": [
       {
         "view": "inlineReview.pending",
-        "contents": "Inline Review is off for this project.\n[Enable](command:inlineReview.enable)\nIt adds a hook to .claude/settings.local.json in this project only.",
+        "contents": "Inline Review is off for this project.\n[Enable](command:inlineReview.enable)\nIt adds hooks for Claude Code and Codex to this project only.",
         "when": "!inlineReview.enabled"
       },
       {
@@ -365,7 +365,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Inline Review changes project files and Claude Code settings."
+      "description": "Inline Review changes project files and the hooks of Claude Code and Codex."
     },
     "virtualWorkspaces": false
   }

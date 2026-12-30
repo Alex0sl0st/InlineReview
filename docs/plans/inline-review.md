@@ -20,7 +20,7 @@ Features:
 - A new file is shown fully green; Reject deletes it after confirmation.
 - Button labels are in English.
 
-Not in the first version: publishing, telling Claude about a Reject, Codex support. Changes made by terminal commands were added in 0.3.0, see 3.9.
+Not in the first version: publishing, telling Claude about a Reject, anything for Codex. Changes made by terminal commands were added in 0.3.0, see 3.9, and Codex in 0.7.0, see 3.11.
 
 ## Level 1: Foundation
 
@@ -206,7 +206,7 @@ projects/<projectKey>/
 3. Hook script with tests that run it as a real process, including parallel edits, a denied edit and a dead extension.
 4. Project setup, then Editor view and Pending list.
 5. Package, install, and go through the manual checklist with a real Claude edit.
-6. Later: Codex.
+6. Codex, see 3.11.
 
 ### 3.9 Terminal commands
 
@@ -233,6 +233,17 @@ projects/<projectKey>/
   - The log is checked every second and on each refresh. `commits.json` keeps the place already read. When a project is first opened, older commits are skipped.
   - If the file equals the committed one, it is accepted whole. Otherwise the committed text becomes the Baseline. If the Baseline held uncommitted work of the user, only hunks that the commit contains are accepted, so that this work never turns into a pending change.
   - One commit is one decision for Revert Last Decision. A reverted commit is not accepted again.
+
+### 3.11 Codex
+
+- **Decision**: Enable connects Claude Code and Codex together. The hooks of Codex go to the project's `.codex/hooks.json`, with the same care as those of Claude: other content stays, the file is kept out of git, and the user is asked first if git already tracks it.
+- **Why**: The hooks do nothing when Codex is not used, so a choice would only add a step.
+- **Details**, checked with Codex 0.180.0-alpha.5.1 on Windows:
+  - `PreToolUse` and `PostToolUse` run for shell commands (`Bash`) and edits (`apply_patch`), also after a failed command. The editor panel uses `codex app-server`, which runs them too.
+  - Both use `shell-pre` and `shell-post`. One patch can change several files, and the Working Copy finds them all without reading the patch format. So edits of Codex in files the Working Copy skips, such as `.env`, are not shown.
+  - Codex runs the command through PowerShell, which would change a project path containing `$`. The command therefore has only the script, the mode and the storage folder; the script reads the project path from `project.json`.
+  - Codex silently skips hooks until the user allows them (`Review hooks`, `Allow all`), and again after the command changes, for example when the project folder is renamed. The extension only tells the user, because this is a protection of Codex.
+  - A project enabled by an older version is connected to Codex when it is opened.
 
 ## Walkthrough
 

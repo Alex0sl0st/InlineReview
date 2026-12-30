@@ -89,6 +89,20 @@ test('changed, new and deleted files become pending; untouched ones do not', asy
   expect(fs.readdirSync(path.join(storeDir, 'runs'))).toEqual([]);
 });
 
+test('hooks of Codex run without the project path', async () => {
+  write('a.js', 'a0');
+  fs.writeFileSync(path.join(storeDir, 'project.json'), JSON.stringify({ path: project }));
+  const codex = (mode: string) =>
+    execFileSync(process.execPath, [script, mode, storeDir], {
+      input: JSON.stringify({ tool_use_id: 'exec-1', tool_name: 'apply_patch', tool_input: { command: '' } }),
+    }).toString();
+  expect(codex('shell-pre')).toBe('');
+  write('a.js', 'a1');
+  write('new.js', 'n');
+  expect(codex('shell-post')).toBe('');
+  expect(pending()).toEqual({ 'a.js': 'a0', 'new.js': null });
+});
+
 test('a rename is a deleted file and a new one', async () => {
   write('old.js', 'x');
   await command(() => fs.renameSync(at('old.js'), at('next.js')));
