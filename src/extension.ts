@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import type { BatchResult, PendingView, RevertResult } from './core/decisions';
 import type { Hunk } from './core/diff';
 import { isInside, pathKey } from './core/store';
+import { removeOldWorkspaces } from './core/workspace';
 import { EditorView, type HunkAction } from './editorView';
 import { PendingList } from './pendingList';
 import { Project } from './project';
@@ -11,6 +12,7 @@ import * as setup from './setup';
 
 const BASE_SCHEME = 'inline-review-baseline';
 const REVERT_PAUSE_MS = 1000;
+const WORKSPACE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 class App implements vscode.Disposable {
   private readonly projects = new Map<string, Project>();
@@ -56,9 +58,18 @@ class App implements vscode.Disposable {
         if (state.focused) for (const project of this.projects.values()) project.scheduleRefresh();
       }),
       vscode.workspace.onDidChangeWorkspaceFolders(() => this.syncProjects()),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (!e.affectsConfiguration('inlineReview')) return;
+        for (const project of this.projects.values()) project.updateConfig();
+      }),
     );
     this.registerCommands();
     this.syncProjects();
+    try {
+      removeOldWorkspaces(path.join(context.globalStorageUri.fsPath, 'projects'), WORKSPACE_KEPT_MS);
+    } catch (error) {
+      this.log.warn(`Cannot clean up old working copies: ${error}`);
+    }
   }
 
   dispose() {
@@ -100,11 +111,25 @@ class App implements vscode.Disposable {
     for (const dir of enabled) {
       const key = pathKey(dir);
       if (this.projects.has(key)) continue;
-      const project = new Project(dir, this.storeDir(dir), this.log);
+      this.upgradeHooks(dir);
+      const project = new Project(dir, this.storeDir(dir), this.hookScript, this.log);
       project.onDidChange(() => this.show());
       this.projects.set(key, project);
     }
     this.show();
+  }
+
+  private upgradeHooks(dir: string) {
+    try {
+      const storeDir = this.storeDir(dir);
+      fs.mkdirSync(storeDir, { recursive: true });
+      if (!setup.upgrade({ script: this.hookScript, storeDir, projectDir: dir })) return;
+      void vscode.window.showInformationMessage(
+        'Inline Review now also shows changes made by terminal commands. Start a new Claude session to use it.',
+      );
+    } catch (error) {
+      this.log.error(`Cannot update the hooks of ${dir}: ${error}`);
+    }
   }
 
   private storeDir(dir: string) {
@@ -177,8 +202,13 @@ class App implements vscode.Disposable {
       if (answer !== 'Keep All and Disable') return;
       this.report(await project.reviewer.keepAll());
     }
-    setup.disable(dir, this.storeDir(dir));
-    this.syncProjects();
+    project?.dispose();
+    this.projects.delete(pathKey(dir));
+    try {
+      setup.disable(dir, this.storeDir(dir));
+    } finally {
+      this.syncProjects();
+    }
     void vscode.window.showInformationMessage('Inline Review is off for this project.');
   }
 
@@ -333,6 +363,11 @@ class App implements vscode.Disposable {
   }
 
   private async openFile(view: PendingView, hunkIndex = 0) {
+    if (view.status === 'missing') {
+      // The file is gone, so show what was in it.
+      await vscode.window.showTextDocument(vscode.Uri.file(view.path).with({ scheme: BASE_SCHEME }));
+      return;
+    }
     const editor = await vscode.window.showTextDocument(vscode.Uri.file(view.path));
     const hunk = view.hunks.at(hunkIndex);
     if (hunk) this.reveal(editor, hunk);

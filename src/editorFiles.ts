@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Files } from './core/decisions';
 import { pathKey } from './core/store';
@@ -30,7 +31,11 @@ export const editorFiles: Files = {
     const document = findDocument(file);
     // Without unsaved changes, write to disk directly: saving through the editor could run a formatter.
     if (document?.isDirty) await replaceText(document, text);
-    else await fs.writeFile(file, text);
+    else {
+      // A terminal command may have deleted the whole folder.
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, text);
+    }
   },
 
   async trash(file) {

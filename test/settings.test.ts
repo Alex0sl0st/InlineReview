@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addHook, hasHook, removeHook } from '../src/core/settings';
+import { addHook, hasHook, isUpToDate, removeHook } from '../src/core/settings';
 
 const target = {
   script: 'C:\\Users\\me\\globalStorage\\local.inline-review\\hook\\hook.js',
@@ -14,14 +14,32 @@ const other = {
   },
 };
 
-test('adds both hooks to a missing file and removes the file content again', () => {
+test('adds the hooks to a missing file and removes the file content again', () => {
   const text = addHook(undefined, target);
   const { hooks } = JSON.parse(text);
   expect(hooks.PreToolUse[0].matcher).toBe('Edit|Write');
   expect(hooks.PreToolUse[0].hooks[0].args).toEqual([target.script, 'pre', target.storeDir, target.projectDir]);
   expect(hooks.PostToolUse[0].hooks[0].args[1]).toBe('post');
+  for (const [event, mode] of [
+    ['PreToolUse', 'shell-pre'],
+    ['PostToolUse', 'shell-post'],
+    ['PostToolUseFailure', 'shell-post'],
+  ] as const) {
+    const group = hooks[event].at(-1);
+    expect(group.matcher).toBe('Bash|PowerShell');
+    expect(group.hooks[0].args[1]).toBe(mode);
+  }
   expect(hasHook(text)).toBe(true);
   expect(removeHook(text)).toBeUndefined();
+});
+
+test('notices hooks of an older version, but not other formatting', () => {
+  const text = addHook(JSON.stringify(other), target);
+  expect(isUpToDate(JSON.stringify(JSON.parse(text), null, 8), target)).toBe(true);
+  const old = JSON.parse(text);
+  delete old.hooks.PostToolUseFailure;
+  expect(isUpToDate(JSON.stringify(old), target)).toBe(false);
+  expect(addHook(JSON.stringify(old), target)).toBe(text);
 });
 
 test('keeps all other settings, and enabling twice adds nothing', () => {

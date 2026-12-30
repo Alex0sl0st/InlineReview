@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -17,6 +17,45 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Inline Review",
+      "properties": {
+        "inlineReview.ignoredFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "scope": "resource",
+          "default": [
+            "node_modules",
+            ".hg",
+            ".svn",
+            "dist",
+            "build",
+            "out",
+            ".next",
+            ".nuxt",
+            ".svelte-kit",
+            ".turbo",
+            ".cache",
+            ".parcel-cache",
+            "coverage",
+            "venv",
+            ".venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".tox",
+            "target",
+            ".gradle",
+            ".vs",
+            ".terraform"
+          ],
+          "markdownDescription": "Names of folders in which changes made by terminal commands are not shown. `.git` is always skipped."
+        }
+      }
+    },
     "commands": [
       {
         "command": "inlineReview.enable",

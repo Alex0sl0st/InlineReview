@@ -20,7 +20,7 @@ Features:
 - A new file is shown fully green; Reject deletes it after confirmation.
 - Button labels are in English.
 
-Not in the first version: publishing, telling Claude about a Reject, restoring deleted files, highlighting changes made by shell commands, Codex support.
+Not in the first version: publishing, telling Claude about a Reject, Codex support. Changes made by terminal commands were added in 0.3.0, see 3.9.
 
 ## Level 1: Foundation
 
@@ -41,7 +41,7 @@ Not in the first version: publishing, telling Claude about a Reject, restoring d
 - **Decision**: A Claude Code hook copies a file just before Claude edits it, unless a copy already exists. The extension compares the current file with that copy. The copy is deleted once every hunk in the file is decided.
 - **Why**: Copies exist only for files awaiting a decision.
 - **Rejected**: Git HEAD (accepted changes would stay highlighted until a commit); copying and watching the whole project (too complex); sending Claude's edits to a copy (Claude would read and test old code).
-- **Details**: Copies are plain files outside the project folder. Changes and deletions made by shell commands are not seen. Own Edits in a Pending File are highlighted too; in other files they are not. Switching branches while a file is pending may add extra hunks. The script runs on Node.js, already installed. If it fails, Claude's edit must still go through, even if that edit is then not highlighted.
+- **Details**: Copies are plain files outside the project folder. Terminal commands are handled separately, see 3.9. Own Edits in a Pending File are highlighted too; in other files they are not. Switching branches while a file is pending may add extra hunks. The script runs on Node.js, already installed. If it fails, Claude's edit must still go through, even if that edit is then not highlighted.
 
 ### 1.4 Connecting to Claude Code
 
@@ -136,6 +136,7 @@ projects/<projectKey>/
 - **Decision**: One dependency-free Node.js file. Arguments: `pre` or `post`, the project storage folder, the project path. Event data comes as JSON on stdin.
 - **Details**:
   - Both modes exit at once if `alive.json` is missing or its process is not running.
+  - `shell-pre`, `shell-post` and `sync` are described in 3.9.
   - `pre`: skip paths outside the project, files over 1 MB, files containing NUL bytes or invalid UTF-8, and `.ipynb`. Otherwise always save a candidate, even if the file is already pending, because the user may resolve it before the edit lands.
   - `post`: if the file is not pending, promote the candidate; if it is, drop the candidate. With parallel edits of one file, an earlier `capturedAt` replaces the Baseline while `revision` is 0.
   - Always exit 0 and print nothing, so Claude is neither blocked nor given extra text. Errors go to `hook.log` in the project storage folder, capped at 100 KB.
@@ -201,6 +202,21 @@ projects/<projectKey>/
 4. Project setup, then Editor view and Pending list.
 5. Package, install, and go through the manual checklist with a real Claude edit.
 6. Later: Codex.
+
+### 3.9 Terminal commands
+
+- **Decision**: One Working Copy of the project's text files, compared before and after each `Bash` or `PowerShell` command. `Edit` and `Write` keep their own hooks. Reasons are in ADR 0004.
+- **Details**:
+  - Hooks: `PreToolUse` runs `shell-pre`; `PostToolUse` and `PostToolUseFailure` run `shell-post`. Timeout 30 seconds. Hooks of an older version are replaced when the project is opened.
+  - Storage, next to `pending/`: `config.json` (ignored folders), `workspace/index.json` (size, time and content hash per file), `workspace/blobs/<hash>`, `runs/<toolUseId>.json` (the state before one command), `batches/` (large changes waiting for an answer), `settled/` (files decided on recently).
+  - `shell-pre` updates the Working Copy, reading only files whose size or time changed, and saves the run. `shell-post` updates it again and compares it with the run. Each command has its own run, so parallel and denied commands do not mix.
+  - One entry per file: an existing Pending File keeps its Baseline unless the new one is earlier and nothing has been decided.
+  - When a file stops being pending, its content goes to `settled/`. A command still running compares with that, so a Reject made meanwhile is not shown as Claude's change.
+  - Skipped: folders from the `inlineReview.ignoredFolders` setting, `.git`, `.claude/worktrees`, links, `.env*` and key files, `.ipynb`, binary files, files over 1 MB. A project with more than 20,000 files gets a warning and no Working Copy.
+  - Git: if HEAD moved by checkout, pull, merge, rebase or reset, files that matched the old commit before and match the new commit after are hidden. Files committed by the same command are shown. If git fails, everything is shown.
+  - More than 100 changed files: the user is asked first.
+  - `sync` runs in a separate process when the project is opened. It also deletes unused contents and runs older than 24 hours.
+  - Disable deletes everything except Baselines. The Working Copy is also deleted after 30 days without opening the project.
 
 ## Walkthrough
 

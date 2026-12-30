@@ -46,9 +46,7 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
       .filter(Boolean)
       .join(' · ');
     item.contextValue = view.status;
-    if (view.status !== 'missing') {
-      item.command = { command: 'inlineReview.openFile', title: 'Open', arguments: [view] };
-    }
+    item.command = { command: 'inlineReview.openFile', title: 'Open', arguments: [view] };
     return item;
   }
 

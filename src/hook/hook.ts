@@ -1,11 +1,11 @@
-// Claude Code runs this before and after each Edit or Write.
-// It must never block Claude: it prints nothing and always exits with 0.
+// Claude Code runs this before and after each Edit, Write or terminal command.
+// For Claude it must never fail: it prints nothing and exits with 0.
+// The extension itself runs the "sync" mode when a project is opened; only there errors are reported.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Store, isInside } from '../core/store';
-import { decodeText } from '../core/text';
+import { Store, isInside, readReviewable } from '../core/store';
+import { Workspace, isExtensionRunning } from '../core/workspace';
 
-const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_LOG_BYTES = 100 * 1024;
 
 interface HookInput {
@@ -13,51 +13,41 @@ interface HookInput {
   tool_input?: { file_path?: string };
 }
 
-function isExtensionRunning(storeDir: string): boolean {
-  let pid: unknown;
-  try {
-    pid = JSON.parse(fs.readFileSync(path.join(storeDir, 'alive.json'), 'utf8')).pid;
-  } catch {
-    return false;
-  }
-  if (typeof pid !== 'number') return false;
-  try {
-    process.kill(pid, 0); // Signal 0 only checks that the process exists.
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** Undefined when the file is one we do not review. */
-function readBase(file: string): Buffer | null | undefined {
-  const stat = fs.statSync(file, { throwIfNoEntry: false });
-  if (!stat) return null;
-  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return undefined;
-  const bytes = fs.readFileSync(file);
-  return decodeText(bytes) === undefined ? undefined : bytes;
-}
-
 function run(mode: string, storeDir: string, projectDir: string) {
+  if (mode === 'sync') {
+    new Workspace(new Store(storeDir), projectDir).sync();
+    return;
+  }
   if (!isExtensionRunning(storeDir)) return;
   const input = JSON.parse(fs.readFileSync(0, 'utf8')) as HookInput;
-  const file = input.tool_input?.file_path;
   const id = input.tool_use_id;
-  if (!file || !id || !isInside(projectDir, file) || file.toLowerCase().endsWith('.ipynb')) return;
+  if (!id) return;
 
+  if (mode === 'shell-pre') new Workspace(new Store(storeDir), projectDir).begin(id);
+  else if (mode === 'shell-post') new Workspace(new Store(storeDir), projectDir).finish(id);
+  else runEdit(mode, id, input.tool_input?.file_path, storeDir, projectDir);
+}
+
+function runEdit(mode: string, id: string, file: string | undefined, storeDir: string, projectDir: string) {
+  if (!file || !isInside(projectDir, file) || file.toLowerCase().endsWith('.ipynb')) return;
   const store = new Store(storeDir);
   if (mode === 'post') {
     store.promoteCandidate(id);
     return;
   }
-  const base = readBase(file);
+  const base = readReviewable(file);
   if (base !== undefined) store.saveCandidate(id, file, base);
 }
 
 const [mode = '', storeDir = '', projectDir = ''] = process.argv.slice(2);
+process.exitCode = 0;
 try {
   run(mode, storeDir, projectDir);
 } catch (error) {
+  if (mode === 'sync') {
+    process.stderr.write(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
   try {
     const log = path.join(storeDir, 'hook.log');
     const size = fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0;
@@ -68,4 +58,3 @@ try {
     // Nowhere left to report it.
   }
 }
-process.exitCode = 0;

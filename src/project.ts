@@ -1,8 +1,10 @@
+import { type ChildProcess, execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { type PendingView, Reviewer } from './core/decisions';
 import { Store, pathKey } from './core/store';
+import { saveConfig } from './core/workspace';
 import { editorFiles } from './editorFiles';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,25 +19,40 @@ export class Project implements vscode.Disposable {
   private readonly store: Store;
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
-  private readonly storeWatcher: vscode.FileSystemWatcher;
+  private readonly storeWatchers: vscode.FileSystemWatcher[];
   private readonly folderWatchers = new Map<string, vscode.FileSystemWatcher>();
   private timer: NodeJS.Timeout | undefined;
   private refreshing: Promise<void> | undefined;
   private again = false;
   private disposed = false;
+  private syncing: ChildProcess | undefined;
+  private readonly offered = new Set<string>();
 
   constructor(
     readonly dir: string,
     readonly storeDir: string,
+    private readonly hookScript: string,
     private readonly log: vscode.LogOutputChannel,
   ) {
     this.store = new Store(storeDir);
-    this.store.dropOldCandidates(DAY_MS);
+    this.store.dropOldCopies(DAY_MS);
     this.reviewer = new Reviewer(this.store, editorFiles);
     fs.writeFileSync(path.join(storeDir, 'project.json'), JSON.stringify({ path: dir }));
     fs.writeFileSync(this.alivePath, JSON.stringify({ pid: process.pid }));
-    this.storeWatcher = this.watch(this.store.pendingDir, () => this.scheduleRefresh());
+    this.storeWatchers = [
+      this.watch(this.store.pendingDir, () => this.scheduleRefresh()),
+      this.watch(this.store.batchesDir, () => this.offerBatches()),
+    ];
     this.scheduleRefresh();
+    this.updateConfig();
+    this.syncWorkspace();
+    this.offerBatches();
+  }
+
+  /** The hook script cannot read editor settings, so it gets them in a file. */
+  updateConfig() {
+    const settings = vscode.workspace.getConfiguration('inlineReview', vscode.Uri.file(this.dir));
+    saveConfig(this.storeDir, settings.get<string[]>('ignoredFolders', []));
   }
 
   get list(): PendingView[] {
@@ -66,7 +83,8 @@ export class Project implements vscode.Disposable {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer);
-    this.storeWatcher.dispose();
+    this.syncing?.kill();
+    for (const watcher of this.storeWatchers) watcher.dispose();
     for (const watcher of this.folderWatchers.values()) watcher.dispose();
     this.changed.dispose();
     try {
@@ -79,6 +97,55 @@ export class Project implements vscode.Disposable {
 
   private get alivePath() {
     return path.join(this.storeDir, 'alive.json');
+  }
+
+  /** Runs in a separate process, so the first copy of a big project does not freeze the editor. */
+  private syncWorkspace() {
+    const started = Date.now();
+    const args = [this.hookScript, 'sync', this.storeDir, this.dir];
+    this.syncing = execFile('node', args, { windowsHide: true }, (error, _, stderr) => {
+      this.syncing = undefined;
+      if (this.disposed) return;
+      if (!error) {
+        this.log.info(`Working copy of ${this.dir} is ready in ${Date.now() - started} ms`);
+        return;
+      }
+      const reason = stderr.trim() || error.message;
+      this.log.error(`Working copy failed: ${reason}`);
+      void vscode.window.showWarningMessage(`Inline Review: ${reason}`);
+    });
+  }
+
+  private offerBatches() {
+    if (this.disposed) return;
+    try {
+      for (const { id, count } of this.store.batches()) {
+        if (this.offered.has(id)) continue;
+        this.offered.add(id);
+        void this.offerBatch(id, count);
+      }
+    } catch (error) {
+      this.log.error(`Cannot read large changes: ${error}`);
+    }
+  }
+
+  /** Without an answer the batch stays and is offered again when the project is next opened. */
+  private async offerBatch(id: string, count: number) {
+    const answer = await vscode.window.showWarningMessage(
+      `One command changed ${count} files in ${path.basename(this.dir)}. Add them to the review?`,
+      'Add to Review',
+      'Keep Without Review',
+    );
+    if (!answer || this.disposed) return;
+    try {
+      if (answer === 'Add to Review') this.store.addBatch(id);
+      else this.store.dropBatch(id);
+    } catch (error) {
+      this.offered.delete(id);
+      this.log.error(`Cannot finish with a large change: ${error}`);
+      void vscode.window.showErrorMessage(`Inline Review: ${error instanceof Error ? error.message : error}`);
+    }
+    this.scheduleRefresh();
   }
 
   private async reload() {

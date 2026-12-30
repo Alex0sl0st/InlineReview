@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { retry, withLock } from './lock';
+import { decodeText } from './text';
 
 /** A Pending File's Baseline. `base` is null when the file did not exist. */
 export interface Baseline {
@@ -19,7 +21,7 @@ interface Meta {
 }
 
 const LOCK_WAIT_MS = 2000;
-const LOCK_STALE_MS = 10_000;
+const MAX_FILE_BYTES = 1024 * 1024;
 
 export function pathKey(file: string): string {
   const full = path.resolve(file);
@@ -32,48 +34,49 @@ export function isInside(folder: string, file: string): boolean {
   return relative !== '' && relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative);
 }
 
-function pause(ms: number) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Files that usually hold passwords or keys. */
+export function isSecret(name: string): boolean {
+  return /^\.env(\.|rc$|$)|\.(pem|key|p12|pfx)$|^id_(rsa|dsa|ecdsa|ed25519)$/i.test(name);
 }
 
-/** Windows refuses for a moment while another process has the file open. */
-function retry<T>(action: () => T): T {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return action();
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error;
-      pause(10);
-    }
-  }
+/** Null when the file does not exist, undefined when it is not a text file we review. */
+export function readReviewable(file: string): Buffer | null | undefined {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return undefined;
+  const bytes = retry(() => fs.readFileSync(file));
+  return decodeText(bytes) === undefined ? undefined : bytes;
 }
 
-function writeWhole(file: string, data: string | Buffer) {
+export function writeWhole(file: string, data: string | Buffer) {
   const temporary = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, data);
   retry(() => fs.renameSync(temporary, file));
 }
 
+export function safeName(id: string) {
+  return id.replace(/[^\w-]/g, '_');
+}
+
 /** Files on disk shared by the extension and the hook script. */
 export class Store {
   readonly pendingDir: string;
+  readonly batchesDir: string;
   private readonly candidatesDir: string;
+  private readonly settledDir: string;
 
   constructor(readonly dir: string) {
     this.pendingDir = path.join(dir, 'pending');
     this.candidatesDir = path.join(dir, 'candidates');
-    fs.mkdirSync(this.pendingDir, { recursive: true });
-    fs.mkdirSync(this.candidatesDir, { recursive: true });
+    this.batchesDir = path.join(dir, 'batches');
+    this.settledDir = path.join(dir, 'settled');
+    for (const folder of [this.pendingDir, this.candidatesDir, this.batchesDir, this.settledDir]) {
+      fs.mkdirSync(folder, { recursive: true });
+    }
   }
 
   list(): Baseline[] {
-    return fs
-      .readdirSync(this.pendingDir)
-      .filter((name) => name.endsWith('.json'))
-      .map((name) => this.read(path.join(this.pendingDir, name.slice(0, -5))))
-      .filter((entry) => entry !== undefined)
-      .sort((a, b) => a.path.localeCompare(b.path));
+    return this.readAll(this.pendingDir).sort((a, b) => a.path.localeCompare(b.path));
   }
 
   get(file: string): Baseline | undefined {
@@ -85,7 +88,15 @@ export class Store {
   }
 
   remove(file: string) {
-    this.locked(() => this.erase(this.pendingPath(file)));
+    this.locked(() => {
+      this.settle(file);
+      this.erase(this.pendingPath(file));
+    });
+  }
+
+  /** Contents of files that stopped being pending since the given time. */
+  settledSince(time: number): Baseline[] {
+    return this.readAll(this.settledDir).filter((entry) => entry.capturedAt >= time);
   }
 
   saveCandidate(id: string, file: string, base: Buffer | null) {
@@ -97,22 +108,83 @@ export class Store {
     const from = this.candidatePath(id);
     const candidate = this.read(from);
     if (!candidate) return;
-    this.locked(() => {
-      const pending = this.get(candidate.path);
-      // Parallel edits of one file can be confirmed out of order: the earliest copy is the real Baseline.
-      if (!pending || (pending.revision === 0 && candidate.capturedAt < pending.capturedAt)) {
-        this.write(this.pendingPath(candidate.path), candidate);
-      }
-    });
+    this.addEarliest([candidate]);
     this.erase(from);
   }
 
-  dropOldCandidates(olderThanMs: number) {
+  /** Makes files pending. A file has one Baseline, so an entry already there stays unless it is newer. */
+  addEarliest(entries: Baseline[]) {
+    this.locked(() => {
+      for (const entry of entries) {
+        const pending = this.get(entry.path);
+        // Parallel changes of one file can be confirmed out of order: the earliest copy is the real Baseline.
+        if (!pending || (pending.revision === 0 && entry.capturedAt < pending.capturedAt)) {
+          this.write(this.pendingPath(entry.path), entry);
+        }
+      }
+    });
+  }
+
+  // A batch holds the changes of one command that touched too many files to add without asking.
+
+  saveBatch(id: string, entries: Baseline[]) {
+    const folder = this.batchPath(id);
+    fs.mkdirSync(folder, { recursive: true });
+    for (const entry of entries) this.write(path.join(folder, pathKey(entry.path)), entry);
+    writeWhole(`${folder}.json`, JSON.stringify({ count: entries.length })); // Last: now it is complete.
+  }
+
+  batches(): { id: string; count: number }[] {
+    return fs
+      .readdirSync(this.batchesDir)
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => {
+        const { count } = JSON.parse(retry(() => fs.readFileSync(path.join(this.batchesDir, name), 'utf8')));
+        return { id: name.slice(0, -5), count };
+      });
+  }
+
+  addBatch(id: string) {
+    this.addEarliest(this.readAll(this.batchPath(id)));
+    this.dropBatch(id);
+  }
+
+  dropBatch(id: string) {
+    retry(() => fs.rmSync(`${this.batchPath(id)}.json`, { force: true }));
+    fs.rmSync(this.batchPath(id), { recursive: true, force: true, maxRetries: 5 });
+  }
+
+  dropOldCopies(olderThanMs: number) {
     const limit = Date.now() - olderThanMs;
-    for (const name of fs.readdirSync(this.candidatesDir)) {
-      const file = path.join(this.candidatesDir, name);
-      if (fs.statSync(file).mtimeMs < limit) fs.rmSync(file, { force: true });
+    for (const folder of [this.candidatesDir, this.settledDir]) {
+      for (const name of fs.readdirSync(folder)) {
+        const file = path.join(folder, name);
+        const stat = fs.statSync(file, { throwIfNoEntry: false });
+        if (stat && stat.mtimeMs < limit) fs.rmSync(file, { force: true });
+      }
     }
+  }
+
+  /**
+   * A command that is still running compares files with their state from before it started.
+   * This tells it that the user has decided on the file since, so the decision is not shown as a new change.
+   */
+  private settle(file: string) {
+    const base = isSecret(path.basename(file)) ? undefined : readReviewable(file);
+    if (base === undefined) return;
+    this.write(path.join(this.settledDir, pathKey(file)), { path: file, base, capturedAt: Date.now(), revision: 0 });
+  }
+
+  private readAll(folder: string): Baseline[] {
+    return fs
+      .readdirSync(folder)
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => this.read(path.join(folder, name.slice(0, -5))))
+      .filter((entry) => entry !== undefined);
+  }
+
+  private batchPath(id: string) {
+    return path.join(this.batchesDir, safeName(id));
   }
 
   private pendingPath(file: string) {
@@ -120,7 +192,7 @@ export class Store {
   }
 
   private candidatePath(id: string) {
-    return path.join(this.candidatesDir, id.replace(/[^\w-]/g, '_'));
+    return path.join(this.candidatesDir, safeName(id));
   }
 
   private read(stem: string): Baseline | undefined {
@@ -147,25 +219,6 @@ export class Store {
   }
 
   private locked(action: () => void) {
-    const lock = path.join(this.dir, 'lock');
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try {
-        fs.mkdirSync(lock);
-        break;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code ?? '';
-        if (!['EEXIST', 'EPERM', 'EACCES'].includes(code)) throw error;
-        const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-        if (age > LOCK_STALE_MS) fs.rmSync(lock, { recursive: true, force: true });
-        else if (Date.now() > deadline) throw new Error('Inline Review storage is busy. Try again.');
-        else pause(5);
-      }
-    }
-    try {
-      action();
-    } finally {
-      retry(() => fs.rmSync(lock, { recursive: true, force: true }));
-    }
+    withLock(path.join(this.dir, 'store.lock'), LOCK_WAIT_MS, action);
   }
 }

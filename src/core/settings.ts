@@ -7,9 +7,15 @@ export interface HookTarget {
 
 type Json = Record<string, unknown>;
 
+const EDIT = { matcher: 'Edit|Write', timeout: 5 };
+const SHELL = { matcher: 'Bash|PowerShell', timeout: 30 };
 const EVENTS = [
-  ['PreToolUse', 'pre'],
-  ['PostToolUse', 'post'],
+  ['PreToolUse', 'pre', EDIT],
+  ['PostToolUse', 'post', EDIT],
+  ['PreToolUse', 'shell-pre', SHELL],
+  ['PostToolUse', 'shell-post', SHELL],
+  // A command that failed may still have changed files.
+  ['PostToolUseFailure', 'shell-post', SHELL],
 ] as const;
 
 function isObject(value: unknown): value is Json {
@@ -72,18 +78,20 @@ export function hasHook(text: string | undefined): boolean {
 export function addHook(text: string | undefined, target: HookTarget): string {
   const settings = withoutOurs(parse(text));
   const hooks: Json = isObject(settings.hooks) ? { ...settings.hooks } : {};
-  for (const [event, mode] of EVENTS) {
+  for (const [event, mode, { matcher, timeout }] of EVENTS) {
     const groups = hooks[event] ?? [];
     if (!Array.isArray(groups)) {
       throw new Error(`"hooks.${event}" in .claude/settings.local.json is not a list. Nothing was changed.`);
     }
     const args = [target.script, mode, target.storeDir, target.projectDir];
-    hooks[event] = [
-      ...groups,
-      { matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'node', args, timeout: 5 }] },
-    ];
+    hooks[event] = [...groups, { matcher, hooks: [{ type: 'command', command: 'node', args, timeout }] }];
   }
   return print({ ...settings, hooks });
+}
+
+/** False when the file still has the hooks of an older version. Formatting does not matter. */
+export function isUpToDate(text: string | undefined, target: HookTarget): boolean {
+  return print(parse(text)) === addHook(text, target);
 }
 
 /** Returns undefined when nothing else is left in the file. */

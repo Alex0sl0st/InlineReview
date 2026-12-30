@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
-import { type HookTarget, addHook, hasHook, removeHook } from './core/settings';
+import { type HookTarget, addHook, hasHook, isUpToDate, removeHook } from './core/settings';
+import { removeWorkspace } from './core/workspace';
 
 const run = promisify(execFile);
 const RELATIVE = '.claude/settings.local.json';
@@ -70,14 +71,25 @@ function backUp(text: string | undefined, storeDir: string) {
   if (text !== undefined) fs.writeFileSync(path.join(storeDir, 'settings.local.json.bak'), text);
 }
 
-export async function enable(target: HookTarget) {
+function writeHook(target: HookTarget) {
   const before = readSettings(target.projectDir);
   const after = addHook(before, target);
   backUp(before, target.storeDir);
   const file = settingsPath(target.projectDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, after);
+}
+
+export async function enable(target: HookTarget) {
+  writeHook(target);
   await keepOutOfGit(target.projectDir);
+}
+
+/** Replaces the hooks an older version of the extension added. Returns whether anything changed. */
+export function upgrade(target: HookTarget): boolean {
+  if (isUpToDate(readSettings(target.projectDir), target)) return false;
+  writeHook(target);
+  return true;
 }
 
 export function disable(projectDir: string, storeDir: string) {
@@ -86,4 +98,5 @@ export function disable(projectDir: string, storeDir: string) {
   backUp(before, storeDir);
   if (after !== undefined) fs.writeFileSync(settingsPath(projectDir), after);
   else fs.rmSync(settingsPath(projectDir), { force: true });
+  removeWorkspace(storeDir);
 }
