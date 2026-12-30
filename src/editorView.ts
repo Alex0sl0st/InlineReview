@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import type { PendingView } from './core/decisions';
 import type { Hunk } from './core/diff';
 import { sameLines, splitLines } from './core/text';
-import { FILE_BAR_HEIGHT, fileBarHtml, fileSummary, insetHeight, insetHtml } from './insetHtml';
+import { readColors } from './colors';
+import { type Colors, FILE_BAR_HEIGHT, fileBarHtml, fileSummary, insetHeight, insetHtml } from './insetHtml';
 
 export type HunkAction = 'accept' | 'reject';
 
@@ -22,17 +23,10 @@ const NEARBY_LINES = 80;
 
 /** Draws Pending Hunks in open editors. */
 export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
-  private readonly added = vscode.window.createTextEditorDecorationType({
-    isWholeLine: true,
-    backgroundColor: 'rgba(46, 160, 67, 0.22)',
-    overviewRulerColor: 'rgba(46, 160, 67, 0.8)',
-    overviewRulerLane: vscode.OverviewRulerLane.Left,
-  });
+  private colors: Colors;
+  private added: vscode.TextEditorDecorationType;
   /** A deleted file is shown as its old text, all of it removed. */
-  private readonly deleted = vscode.window.createTextEditorDecorationType({
-    isWholeLine: true,
-    backgroundColor: 'rgba(248, 81, 73, 0.22)',
-  });
+  private deleted: vscode.TextEditorDecorationType;
   /** Used only when insets are unavailable: marks where lines were removed. */
   private readonly removedHint = vscode.window.createTextEditorDecorationType({
     isWholeLine: true,
@@ -55,9 +49,9 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
     private readonly decideFile: (view: PendingView, action: HunkAction) => void,
     private readonly log: vscode.LogOutputChannel,
   ) {
+    this.colors = readColors(log);
+    [this.added, this.deleted] = this.createDecorations();
     this.subscriptions = [
-      this.added,
-      this.deleted,
       this.removedHint,
       this.lensesChanged,
       vscode.languages.registerCodeLensProvider('*', this),
@@ -65,6 +59,28 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
       vscode.window.onDidChangeTextEditorVisibleRanges((e) => this.render(e.textEditor)),
       vscode.window.onDidChangeTextEditorOptions((e) => this.render(e.textEditor)),
     ];
+  }
+
+  /** Applies changed colour settings without a reload. */
+  updateColors() {
+    this.colors = readColors(this.log);
+    this.added.dispose();
+    this.deleted.dispose();
+    [this.added, this.deleted] = this.createDecorations();
+    for (const editor of [...this.insets.keys()]) this.clearInsets(editor);
+    this.renderAll();
+  }
+
+  private createDecorations() {
+    return [
+      vscode.window.createTextEditorDecorationType({
+        isWholeLine: true,
+        backgroundColor: this.colors.addedLine,
+        overviewRulerColor: 'rgba(46, 160, 67, 0.8)',
+        overviewRulerLane: vscode.OverviewRulerLane.Left,
+      }),
+      vscode.window.createTextEditorDecorationType({ isWholeLine: true, backgroundColor: this.colors.removedLine }),
+    ] as const;
   }
 
   get isHidden() {
@@ -111,7 +127,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
 
   dispose() {
     for (const editor of [...this.insets.keys()]) this.clearInsets(editor);
-    vscode.Disposable.from(...this.subscriptions).dispose();
+    vscode.Disposable.from(this.added, this.deleted, ...this.subscriptions).dispose();
   }
 
   /** Right after a change on disk the open document may still show the previous text. */
@@ -164,7 +180,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
     const content = JSON.stringify(fileSummary(view));
     const existing = this.bars.get(editor);
     if (existing) {
-      if (existing.content !== content) existing.inset.webview.html = fileBarHtml(view);
+      if (existing.content !== content) existing.inset.webview.html = fileBarHtml(view, this.colors);
       existing.content = content;
       return;
     }
@@ -178,7 +194,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
     inset.onDidDispose(() => {
       if (this.bars.get(editor) === bar) this.bars.delete(editor);
     });
-    inset.webview.html = fileBarHtml(view);
+    inset.webview.html = fileBarHtml(view, this.colors);
   }
 
   private renderInsets(editor: vscode.TextEditor, hunks: Hunk[]) {
@@ -218,7 +234,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
       const current = this.insets.get(editor);
       if (current?.get(key) === record) current.delete(key);
     });
-    inset.webview.html = insetHtml(hunk, Number(editor.options.tabSize) || 4);
+    inset.webview.html = insetHtml(hunk, Number(editor.options.tabSize) || 4, this.colors);
     return record;
   }
 

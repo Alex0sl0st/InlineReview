@@ -3,7 +3,7 @@
   "displayName": "Inline Review",
   "description": "Review Claude Code edits inside the open file, with Accept and Reject.",
   "publisher": "local",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -59,6 +59,26 @@
             ".terraform"
           ],
           "markdownDescription": "Names of folders in which changes made by terminal commands are not shown. `.git` is always skipped."
+        },
+        "inlineReview.colors.addedLine": {
+          "type": "string",
+          "default": "rgba(46, 160, 67, 0.12)",
+          "markdownDescription": "Background of added lines. A smaller last number makes it paler. Up to version 0.5 it was `rgba(46, 160, 67, 0.22)`. Use `#rrggbb`, `#rrggbbaa` or `rgba(…)`."
+        },
+        "inlineReview.colors.removedLine": {
+          "type": "string",
+          "default": "rgba(248, 81, 73, 0.12)",
+          "markdownDescription": "Background of removed lines and deleted files. Up to version 0.5 it was `rgba(248, 81, 73, 0.22)`. Use `#rrggbb`, `#rrggbbaa` or `rgba(…)`."
+        },
+        "inlineReview.colors.acceptButton": {
+          "type": "string",
+          "default": "#2ea043",
+          "markdownDescription": "Main colour of the Accept buttons. Their background, border and text are made from it. Use `#rrggbb`, `#rrggbbaa` or `rgba(…)`."
+        },
+        "inlineReview.colors.rejectButton": {
+          "type": "string",
+          "default": "#f85149",
+          "markdownDescription": "Main colour of the Reject buttons and of the bar above a deleted file. Use `#rrggbb`, `#rrggbbaa` or `rgba(…)`."
         }
       }
     },
@@ -149,6 +169,16 @@
         "title": "Previous Change",
         "category": "Inline Review",
         "enablement": "inlineReview.hasPending"
+      },
+      {
+        "command": "inlineReview.openSettings",
+        "title": "Open Settings",
+        "category": "Inline Review"
+      },
+      {
+        "command": "inlineReview.openShortcuts",
+        "title": "Open Keyboard Shortcuts",
+        "category": "Inline Review"
       }
     ],
     "viewsContainers": {
@@ -215,6 +245,16 @@
         {
           "command": "inlineReview.disable",
           "when": "view == inlineReview.pending && inlineReview.enabled"
+        },
+        {
+          "command": "inlineReview.openSettings",
+          "when": "view == inlineReview.pending",
+          "group": "settings@1"
+        },
+        {
+          "command": "inlineReview.openShortcuts",
+          "when": "view == inlineReview.pending",
+          "group": "settings@2"
         }
       ],
       "view/item/context": [

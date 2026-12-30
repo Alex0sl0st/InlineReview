@@ -55,7 +55,7 @@ test('the file bar counts decided and remaining changes', async () => {
   expect(await text()).toBe('1 decided · 2 left');
   await reviewer.rejectHunk(file, await hunk(0));
   expect(await text()).toBe('2 decided · 1 left');
-  expect(fileBarHtml(await view())).toContain('Reject All');
+  expect(fileBarHtml(await view(), { addedLine: '#111', removedLine: '#222', acceptButton: '#333', rejectButton: '#444' })).toContain('Reject All');
   await reviewer.revertLast();
   expect(await text()).toBe('1 decided · 2 left');
   fs.rmSync(file);

@@ -11,6 +11,7 @@ import { Project } from './project';
 import * as setup from './setup';
 
 const BASE_SCHEME = 'inline-review-baseline';
+const EXTENSION_FILTER = '@ext:local.inline-review';
 const REVERT_PAUSE_MS = 1000;
 const WORKSPACE_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -63,6 +64,7 @@ class App implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (!e.affectsConfiguration('inlineReview')) return;
         for (const project of this.projects.values()) project.updateConfig();
+        if (e.affectsConfiguration('inlineReview.colors')) this.editorView.updateColors();
       }),
     );
     this.registerCommands();
@@ -443,6 +445,9 @@ class App implements vscode.Disposable {
       decideHunk: (view: PendingView, hunk: Hunk, action: HunkAction) => this.decideHunk(view, hunk, action),
       hideChanges: async () => this.setHidden(true),
       showChanges: async () => this.setHidden(false),
+      openSettings: async () => vscode.commands.executeCommand('workbench.action.openSettings', EXTENSION_FILTER),
+      openShortcuts: async () =>
+        vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', EXTENSION_FILTER),
       nextHunk: () => this.step(1),
       previousHunk: () => this.step(-1),
     };

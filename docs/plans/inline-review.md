@@ -189,6 +189,8 @@ projects/<projectKey>/
   - A bar above the first line of every Pending File shows `2 decided · 3 left` with `Accept All` and `Reject All` for that file; `New file` or `Deleted by agent` with `Accept` and `Reject` otherwise. It scrolls with the text, because Cursor has no API for a fixed one, so the status bar repeats the counter for the active file. A new file has no other buttons. "Decided" is the `revision` of the Baseline.
   - A deleted file opens as a read-only document with its old text, all red. Once decided, its tab closes; a restored file opens in its place.
 
+  - Colours come from the settings `inlineReview.colors.*` and apply at once: line backgrounds, and one main colour per button from which its background, border and text are made. A value that is not a colour is ignored, because it goes into CSS. Shortcuts stay in Cursor's own list, since an extension cannot read them from its own file; `Open Keyboard Shortcuts` opens that list filtered.
+
 ### 3.7 Pending list and commands
 
 - **Details**:

@@ -2,6 +2,14 @@ import { randomBytes } from 'node:crypto';
 import type { PendingView } from './core/decisions';
 import type { Hunk } from './core/diff';
 
+/** CSS colours from the user's settings. */
+export interface Colors {
+  addedLine: string;
+  removedLine: string;
+  acceptButton: string;
+  rejectButton: string;
+}
+
 export const MAX_REMOVED_ROWS = 30;
 /** In editor lines, including the gap that separates the bar from the code. */
 export const FILE_BAR_HEIGHT = 2;
@@ -27,31 +35,32 @@ export function insetHeight(hunk: Hunk) {
   return Math.min(hunk.baseLines.length, MAX_REMOVED_ROWS) + 1;
 }
 
-export function insetHtml(hunk: Hunk, tabSize: number) {
+export function insetHtml(hunk: Hunk, tabSize: number, colors: Colors) {
   const rows = hunk.baseLines.map((line) => `<div class="row">${escapeHtml(line) || ' '}</div>`).join('');
   return page(
     `calc(100vh / ${insetHeight(hunk)})`,
     `<div class="bar">${buttons('Accept', 'Reject')}</div><div class="removed">${rows}</div>`,
+    colors,
     tabSize,
   );
 }
 
-export function fileBarHtml(view: PendingView) {
+export function fileBarHtml(view: PendingView, colors: Colors) {
   const { text, accept, reject } = fileSummary(view);
   const kind = view.status === 'missing' ? 'file deleted' : 'file';
-  return page('100vh', `<div class="${kind}"><span>${escapeHtml(text)}</span>${buttons(accept, reject)}</div>`);
+  return page('100vh', `<div class="${kind}"><span>${escapeHtml(text)}</span>${buttons(accept, reject)}</div>`, colors);
 }
 
 function buttons(accept: string, reject: string) {
   return `<button id="accept">${accept}</button><button id="reject">${reject}</button>`;
 }
 
-function page(rowHeight: string, body: string, tabSize = 4) {
+function page(rowHeight: string, body: string, colors: Colors, tabSize = 4) {
   const nonce = randomBytes(16).toString('hex');
   return `<!DOCTYPE html><html><head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
-  :root { --row: ${rowHeight}; }
+  :root { --row: ${rowHeight}; --accept: ${colors.acceptButton}; --reject: ${colors.rejectButton}; }
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
   body { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size);
     font-weight: var(--vscode-editor-font-weight); }
@@ -61,18 +70,18 @@ function page(rowHeight: string, body: string, tabSize = 4) {
     border-bottom: 1px solid rgba(128, 128, 128, 0.45); }
   .file span { margin-right: 10px; font-family: var(--vscode-font-family); font-size: 13px; font-weight: 600; }
   .file button { height: 22px; padding: 0 10px; font-size: 12px; }
-  .deleted { background: rgba(248, 81, 73, 0.14); border-bottom-color: rgba(248, 81, 73, 0.4); }
+  .deleted { background: color-mix(in srgb, var(--reject) 12%, transparent);
+    border-bottom-color: color-mix(in srgb, var(--reject) 35%, transparent); }
   .removed { height: calc(100vh - var(--row)); overflow: auto; scrollbar-width: none;
-    background: rgba(248, 81, 73, 0.22); color: var(--vscode-editor-foreground); }
+    background: ${colors.removedLine}; color: var(--vscode-editor-foreground); }
   .row { height: var(--row); line-height: var(--row); white-space: pre; tab-size: ${tabSize}; }
-  button { box-sizing: border-box; border: 1px solid; border-radius: 4px; padding: 0 8px; height: 85%;
+  button { box-sizing: border-box; color: color-mix(in srgb, var(--color) 50%, var(--vscode-editor-foreground));
+    background: color-mix(in srgb, var(--color) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color) 35%, transparent); border-radius: 4px; padding: 0 8px; height: 85%;
     font-family: var(--vscode-font-family); font-size: 11px; cursor: pointer; }
-  #accept { color: #8fc79a; background: rgba(46, 160, 67, 0.14); border-color: rgba(46, 160, 67, 0.35); }
-  #reject { color: #dba19c; background: rgba(248, 81, 73, 0.1); border-color: rgba(248, 81, 73, 0.3); }
-  #accept:hover { background: rgba(46, 160, 67, 0.32); }
-  #reject:hover { background: rgba(248, 81, 73, 0.26); }
-  .vscode-light #accept { color: #1a6e30; }
-  .vscode-light #reject { color: #a1322b; }
+  #accept { --color: var(--accept); }
+  #reject { --color: var(--reject); }
+  button:hover { background: color-mix(in srgb, var(--color) 30%, transparent); }
 </style></head><body>
 ${body}
 <script nonce="${nonce}">
