@@ -18,8 +18,9 @@ class App implements vscode.Disposable {
   private readonly projects = new Map<string, Project>();
   private readonly log = vscode.window.createOutputChannel('Inline Review', { log: true });
   private readonly editorView = new EditorView(
-    (document) => this.viewOf(document.uri),
+    (document) => this.viewShownIn(document.uri),
     (view, hunk, action) => void this.decideHunk(view, hunk, action),
+    (view, action) => void this.guard(() => this.decideFile(view, action)),
     this.log,
   );
   private readonly list = new PendingList(
@@ -38,6 +39,7 @@ class App implements vscode.Disposable {
     fs.copyFileSync(context.asAbsolutePath('dist/hook.js'), this.hookScript);
 
     const refreshIfPending = (document: vscode.TextDocument) => {
+      if (document.uri.scheme === BASE_SCHEME) this.editorView.renderAll();
       if (document.uri.scheme === 'file' && this.viewOf(document.uri)) {
         this.projectOf(document.uri.fsPath)?.scheduleRefresh();
       }
@@ -88,6 +90,12 @@ class App implements vscode.Disposable {
       if (view) return view;
     }
     return undefined;
+  }
+
+  /** A deleted file has no document of its own, so its old text stands in for it. */
+  private viewShownIn(uri: vscode.Uri) {
+    const view = uri.scheme === 'file' || uri.scheme === BASE_SCHEME ? this.viewOf(uri) : undefined;
+    return (uri.scheme === BASE_SCHEME) === (view?.status === 'missing') ? view : undefined;
   }
 
   private projectOf(file: string) {
@@ -149,7 +157,9 @@ class App implements vscode.Disposable {
       void vscode.commands.executeCommand('setContext', `inlineReview.${name}`, value);
     set('enabled', this.projects.size > 0);
     set('hasPending', this.views.length > 0);
-    set('activeIsPending', active?.scheme === 'file' && this.viewOf(active) !== undefined);
+    const activeView = active && this.viewShownIn(active);
+    set('activeIsPending', activeView !== undefined);
+    this.list.updateActive(activeView);
     set('changesHidden', this.editorView.isHidden);
     set('canRevert',[...this.projects.values()].some((project) => project.reviewer.canRevert));
   }
@@ -229,7 +239,18 @@ class App implements vscode.Disposable {
     const project = view && this.projectOf(view.path);
     if (!project) return;
     if (action === 'accept') await project.reviewer.acceptFile(view.path);
-    else if (view.status !== 'new' || (await this.confirmDelete(view))) await project.reviewer.rejectFile(view.path);
+    else if (await this.confirmReject(view)) await project.reviewer.rejectFile(view.path);
+  }
+
+  private async confirmReject(view: PendingView) {
+    if (view.status === 'new') return this.confirmDelete(view);
+    if (view.status === 'missing' || !this.editorView.isHidden) return true;
+    const answer = await vscode.window.showWarningMessage(
+      `Reject all changes in ${path.basename(view.path)}?`,
+      { modal: true, detail: `Changes are hidden now. ${view.hunks.length} will be undone.` },
+      'Reject All',
+    );
+    return answer === 'Reject All';
   }
 
   private async confirmDelete(view: PendingView) {
@@ -291,7 +312,7 @@ class App implements vscode.Disposable {
     void vscode.window.showInformationMessage(`${message} Waiting for your decision again.`);
 
     const view = this.viewOf(vscode.Uri.file(first.path));
-    if (!view || view.status === 'missing') return;
+    if (!view) return;
     const distance = (hunk: Hunk) => Math.abs(hunk.currentStart - first.line);
     const nearest = view.hunks.reduce((best, hunk, i, all) => (distance(hunk) < distance(all[best]!) ? i : best), 0);
     await this.openFile(view, nearest);
@@ -321,7 +342,7 @@ class App implements vscode.Disposable {
 
   private activeView() {
     const editor = vscode.window.activeTextEditor;
-    const view = editor?.document.uri.scheme === 'file' ? this.viewOf(editor.document.uri) : undefined;
+    const view = editor && this.viewShownIn(editor.document.uri);
     return editor && view ? { editor, view } : undefined;
   }
 
@@ -344,7 +365,7 @@ class App implements vscode.Disposable {
   }
 
   private async step(direction: 1 | -1) {
-    const views = this.views.filter((view) => view.hunks.length > 0);
+    const views = this.views.filter((view) => view.hunks.length > 0 || view.status === 'missing');
     if (views.length === 0) return;
     const active = this.activeView();
     if (active) {
@@ -371,6 +392,19 @@ class App implements vscode.Disposable {
     const editor = await vscode.window.showTextDocument(vscode.Uri.file(view.path));
     const hunk = view.hunks.at(hunkIndex);
     if (hunk) this.reveal(editor, hunk);
+  }
+
+  /** Once a deleted file is decided, its old text is of no use; a restored file opens in its place. */
+  private async closeDecidedDeletions() {
+    for (const tab of vscode.window.tabGroups.all.flatMap((group) => group.tabs)) {
+      if (!(tab.input instanceof vscode.TabInputText) || tab.input.uri.scheme !== BASE_SCHEME) continue;
+      if (this.viewShownIn(tab.input.uri)) continue;
+      const file = tab.input.uri.with({ scheme: 'file' });
+      const wasActive = tab.isActive;
+      const viewColumn = tab.group.viewColumn;
+      await vscode.window.tabGroups.close(tab);
+      if (wasActive && fs.existsSync(file.fsPath)) await vscode.window.showTextDocument(file, { viewColumn });
+    }
   }
 
   private reveal(editor: vscode.TextEditor, hunk: Hunk) {
@@ -428,6 +462,11 @@ class App implements vscode.Disposable {
       void vscode.window.showErrorMessage(`Inline Review: ${error instanceof Error ? error.message : error}`);
     }
     for (const project of this.projects.values()) await project.refresh();
+    try {
+      await this.closeDecidedDeletions();
+    } catch (error) {
+      this.log.warn(`Cannot close the tab of a deleted file: ${error}`);
+    }
   }
 }
 

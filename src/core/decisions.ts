@@ -14,6 +14,8 @@ export interface PendingView {
   path: string;
   status: 'modified' | 'new' | 'missing';
   hunks: Hunk[];
+  /** How many decisions were made in this file since it became pending. */
+  decided: number;
   baseText: string;
   /** Null when the file is missing. */
   currentText: string | null;
@@ -223,7 +225,15 @@ export class Reviewer {
 
     if (!current) {
       if (entry.base !== null) {
-        return { path: entry.path, status: 'missing', hunks: [], baseText, currentText: null, dirty: false };
+        return {
+          path: entry.path,
+          status: 'missing',
+          hunks: [],
+          decided: entry.revision,
+          baseText,
+          currentText: null,
+          dirty: false,
+        };
       }
       this.store.remove(file);
       return undefined;
@@ -242,6 +252,7 @@ export class Reviewer {
       path: entry.path,
       status: entry.base === null ? 'new' : 'modified',
       hunks,
+      decided: entry.revision,
       baseText,
       currentText: current.text,
       dirty: current.dirty,

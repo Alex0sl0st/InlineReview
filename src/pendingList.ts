@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { PendingView } from './core/decisions';
+import { fileSummary } from './insetHtml';
 
 const NOTES = { modified: '', new: 'new', missing: 'deleted' };
 
@@ -11,6 +12,8 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
   private readonly tree: vscode.TreeView<PendingView>;
   private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
 
+  private readonly fileStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 9);
+
   constructor(
     private readonly views: () => PendingView[],
     private readonly isHidden: () => boolean,
@@ -18,6 +21,8 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
     this.tree = vscode.window.createTreeView('inlineReview.pending', { treeDataProvider: this });
     this.status.command = 'inlineReview.pending.focus';
     this.status.tooltip = 'Inline Review: files waiting for your decision';
+    this.fileStatus.command = 'inlineReview.nextHunk';
+    this.fileStatus.tooltip = 'Inline Review: changes in this file. Click for the next one';
   }
 
   update() {
@@ -27,6 +32,16 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
     this.status.text = this.isHidden() ? `$(eye-closed) ${count} to review (hidden)` : `$(diff) ${count} to review`;
     if (count > 0) this.status.show();
     else this.status.hide();
+  }
+
+  /** The counter of the file in front of the user. Unlike the bar in the editor, it never scrolls away. */
+  updateActive(view: PendingView | undefined) {
+    if (!view) {
+      this.fileStatus.hide();
+      return;
+    }
+    this.fileStatus.text = `${path.basename(view.path)}: ${fileSummary(view).text}`;
+    this.fileStatus.show();
   }
 
   getChildren(parent?: PendingView) {
@@ -51,6 +66,6 @@ export class PendingList implements vscode.TreeDataProvider<PendingView>, vscode
   }
 
   dispose() {
-    vscode.Disposable.from(this.tree, this.status, this.changed).dispose();
+    vscode.Disposable.from(this.tree, this.status, this.fileStatus, this.changed).dispose();
   }
 }

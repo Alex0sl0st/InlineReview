@@ -186,13 +186,16 @@ projects/<projectKey>/
   - Each inset is a separate web view, so create them only for hunks near the visible area. Show at most 30 removed lines, then scroll inside the inset.
   - Fallback without `editorInsets`: buttons as CodeLens, removed text on hover, and an `Open Diff` command.
 
+  - A bar above the first line of every Pending File shows `2 decided · 3 left` with `Accept All` and `Reject All` for that file; `New file` or `Deleted by agent` with `Accept` and `Reject` otherwise. It scrolls with the text, because Cursor has no API for a fixed one, so the status bar repeats the counter for the active file. A new file has no other buttons. "Decided" is the `revision` of the Baseline.
+  - A deleted file opens as a read-only document with its old text, all red. Once decided, its tab closes; a restored file opens in its place.
+
 ### 3.7 Pending list and commands
 
 - **Details**:
   - Own icon in the activity bar with a badge. Each row shows file name, folder and number of hunks; clicking opens the file at its first hunk. Row buttons: Accept File, Reject File. Title buttons: Keep All, Undo All, Revert Last Decision.
   - Accept File and Reject File also appear in the editor title of a Pending File. The status bar shows the counter.
   - Shortcuts, active only in a Pending File: `Alt+N` next hunk, `Alt+B` previous, `Alt+M` hide or show changes. `Alt+J` and `Alt+K` were dropped because Cursor and the Claude Code extension already use them; `Alt+U` and `Alt+I` are reserved for a possible Accept and Reject. Accept and Reject have no default shortcut, so they cannot be pressed by accident; the commands exist and the user can assign keys. After the last hunk, next goes to the next Pending File. `Ctrl+Alt` and `Alt+Shift` are avoided: they type characters or switch the layout on a Ukrainian keyboard setup.
-  - Hide Changes (eye icon in the editor title and above the list) removes all drawing in every file of the window, to read the plain current code. Nothing is decided. While hidden, the list and counter keep working and the counter says `hidden`; Accept and Reject at the cursor do nothing; Revert Last Decision turns drawing back on. A restart always starts with changes shown.
+  - Hide Changes (eye icon in the editor title and above the list) removes all drawing except the file bar in every file of the window, to read the plain current code. Nothing is decided. While hidden, the list and counter keep working and the counter says `hidden`; Accept and Reject at the cursor do nothing; Reject All asks for confirmation; Revert Last Decision turns drawing back on. A restart always starts with changes shown.
 
 ### 3.8 Build order
 

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { type PendingView, Reviewer } from '../src/core/decisions';
 import { Store } from '../src/core/store';
+import { fileBarHtml, fileSummary } from '../src/insetHtml';
 import { TestFiles, temporaryFolder } from './helpers';
 
 let folder: string;
@@ -44,6 +45,21 @@ test('accept one hunk, reject the other, then nothing is pending', async () => {
   expect(disk()).toBe('A\nb\nc\nd\n');
   expect(await reviewer.inspect(file)).toBeUndefined();
   expect(store.list()).toEqual([]);
+});
+
+test('the file bar counts decided and remaining changes', async () => {
+  edit('a\nb\nc\nd\ne', 'A\nb\nC\nd\nE');
+  const text = async () => fileSummary(await view()).text;
+  expect(await text()).toBe('3 changes left');
+  await reviewer.acceptHunk(file, await hunk(0));
+  expect(await text()).toBe('1 decided · 2 left');
+  await reviewer.rejectHunk(file, await hunk(0));
+  expect(await text()).toBe('2 decided · 1 left');
+  expect(fileBarHtml(await view())).toContain('Reject All');
+  await reviewer.revertLast();
+  expect(await text()).toBe('1 decided · 2 left');
+  fs.rmSync(file);
+  expect(await text()).toBe('Deleted by agent');
 });
 
 test('after an accept, a new edit shows only what is new', async () => {
