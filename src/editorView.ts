@@ -244,6 +244,7 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
       const inset = vscode.window.createWebviewTextEditorInset(editor, line, height, { enableScripts: true });
       inset.webview.onDidReceiveMessage((message) => {
         if (message === 'accept' || message === 'reject') onAction(message);
+        else if (Number.isInteger(message?.scroll)) this.scroll(editor, message.scroll);
       });
       return inset;
     } catch (error) {
@@ -258,6 +259,19 @@ export class EditorView implements vscode.Disposable, vscode.CodeLensProvider {
       );
       return undefined;
     }
+  }
+
+  /** The mouse wheel was turned over an inset. */
+  private scroll(editor: vscode.TextEditor, lines: number) {
+    if (editor === vscode.window.activeTextEditor) {
+      const to = lines > 0 ? 'down' : 'up';
+      void vscode.commands.executeCommand('editorScroll', { to, by: 'wrappedLine', value: Math.abs(lines) });
+      return;
+    }
+    // The command only knows the active editor. This is less smooth, but does not take the focus from a chat.
+    const top = editor.visibleRanges[0]?.start.line ?? 0;
+    const line = Math.max(0, Math.min(top + lines, editor.document.lineCount - 1));
+    editor.revealRange(new vscode.Range(line, 0, line, 0), vscode.TextEditorRevealType.AtTop);
   }
 
   private isNearby(editor: vscode.TextEditor, hunk: Hunk) {

@@ -60,6 +60,7 @@ Before you start: a new Claude session, and the `Inline Review` log has the line
 
 - While an agent is changing files, click quickly on different rows of the list: files open at the first change, without the error `Actual command not found`.
 - Scrolling a long file with many blocks: no noticeable flicker.
+- Turn the mouse wheel over removed lines, their buttons and the file bar: the editor scrolls as over normal code. A block of more than 30 removed lines scrolls itself first. The same while a chat tab is active: the editor scrolls and the chat keeps the focus.
 - Typing above a block: the red lines and buttons stay in place.
 - The last lines of a file are deleted: the red lines are visible at the end.
 - `Alt+N`, `Alt+B`, `Alt+M`, `Alt+U`, `Alt+I`, also with the Ukrainian keyboard layout.

@@ -11,6 +11,8 @@ export interface Colors {
 }
 
 export const MAX_REMOVED_ROWS = 30;
+/** How far Cursor scrolls for one step of the mouse wheel. */
+const WHEEL_STEP_PX = 50;
 /** In editor lines, including the gap that separates the bar from the code. */
 export const FILE_BAR_HEIGHT = 2;
 
@@ -38,6 +40,7 @@ export function insetHeight(hunk: Hunk) {
 export function insetHtml(hunk: Hunk, tabSize: number, colors: Colors) {
   const rows = hunk.baseLines.map((line) => `<div class="row">${escapeHtml(line) || ' '}</div>`).join('');
   return page(
+    insetHeight(hunk),
     `calc(100vh / ${insetHeight(hunk)})`,
     `<div class="bar">${buttons('Accept', 'Reject')}</div><div class="removed">${rows}</div>`,
     colors,
@@ -48,14 +51,14 @@ export function insetHtml(hunk: Hunk, tabSize: number, colors: Colors) {
 export function fileBarHtml(view: PendingView, colors: Colors) {
   const { text, accept, reject } = fileSummary(view);
   const kind = view.status === 'missing' ? 'file deleted' : 'file';
-  return page('100vh', `<div class="${kind}"><span>${escapeHtml(text)}</span>${buttons(accept, reject)}</div>`, colors);
+  return page(FILE_BAR_HEIGHT, '100vh', `<div class="${kind}"><span>${escapeHtml(text)}</span>${buttons(accept, reject)}</div>`, colors);
 }
 
 function buttons(accept: string, reject: string) {
   return `<button id="accept">${accept}</button><button id="reject">${reject}</button>`;
 }
 
-function page(rowHeight: string, body: string, colors: Colors, tabSize = 4) {
+function page(editorLines: number, rowHeight: string, body: string, colors: Colors, tabSize = 4) {
   const nonce = randomBytes(16).toString('hex');
   return `<!DOCTYPE html><html><head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
@@ -88,5 +91,24 @@ ${body}
   const api = acquireVsCodeApi();
   for (const id of ['accept', 'reject'])
     document.getElementById(id).addEventListener('click', () => api.postMessage(id));
+
+  // Cursor does not scroll the editor while the mouse is over an inset, so the editor is asked to do it.
+  const removed = document.querySelector('.removed');
+  let lines = 0;
+  addEventListener('wheel', (event) => {
+    if (event.ctrlKey || event.shiftKey || !event.wheelDeltaY) return;
+    const down = event.wheelDeltaY < 0;
+    if (removed) {
+      // A long block scrolls itself first. Rounding may leave a pixel or two that do not count.
+      const rest = down ? removed.scrollHeight - removed.clientHeight - removed.scrollTop : removed.scrollTop;
+      if (rest > 2) return;
+    }
+    if (lines !== 0 && lines > 0 !== down) lines = 0;
+    lines -= (event.wheelDeltaY / 120) * ${WHEEL_STEP_PX} / (innerHeight / ${editorLines});
+    const whole = Math.trunc(lines); // The editor scrolls by whole lines; the rest waits for the next event.
+    if (whole === 0) return;
+    lines -= whole;
+    api.postMessage({ scroll: whole });
+  }, { passive: true });
 </script></body></html>`;
 }
